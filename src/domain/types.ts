@@ -8,6 +8,30 @@ export type FieldState =
 
 export type Source = 'browser' | 'sample' | 'typed' | 'keypad';
 
+/**
+ * One independently reported optional fact (symptom or medicine).
+ * For symptoms: present = reported now, absent = explicitly denied.
+ * For medicines: present = explicitly administered, absent = explicitly not administered.
+ * ambiguous = needs clarification (question, uncertain, contradictory, historical, "IFA ya TT").
+ * not_reported = mentioned without establishing a current fact (conditional, hypothetical,
+ *   discussion, instruction, planned). Never a finding, never flags, never blocks save.
+ * unresolved = an ambiguous finding the ASHA explicitly acknowledged as unknown. Never affirmative.
+ */
+export type FindingStatus = 'present' | 'absent' | 'ambiguous' | 'not_reported' | 'unresolved';
+
+export type FindingContext =
+  | 'reported' | 'negated' | 'conditional' | 'hypothetical' | 'discussion' | 'instruction'
+  | 'planned' | 'historical' | 'question' | 'uncertain' | 'contradictory' | 'alternative'
+  | 'unspecified' | 'clarified' | 'acknowledged_unknown';
+
+export type ReportedFinding = {
+  concept: string;
+  status: FindingStatus;
+  context: FindingContext;
+  /** Original transcript text for this finding; never empty. */
+  evidence: string[];
+};
+
 /** Confirmation applies only when confirmedVersion matches this exact version. */
 export type Field<T> = {
   value: T | null;
@@ -17,6 +41,12 @@ export type Field<T> = {
   version: number;
   confirmedVersion: number | null;
   confirmedAt: string | null;
+  /**
+   * Optional fields (symptoms, medicinesGiven) only. When present, `value` must equal
+   * the concepts with status 'present', in first-mention order (see domain/findings.ts).
+   * Absent on required fields and on legacy optional candidates.
+   */
+  findings?: ReportedFinding[];
 };
 
 /** Assigned by the selected due-list record; never inferred from speech. */

@@ -3,6 +3,8 @@ import {
   acknowledgeFinalReview,
   applyParseResult,
   applyTargetedParseResult,
+  beginParseRequest,
+  beginTargetedParseRequest,
   beginConfirmation,
   getFieldsNeedingConfirmation,
   getNextRequiredField,
@@ -199,8 +201,10 @@ describe('immutable exact-value confirmation — I03/I04', () => {
 
 describe('parser application and targeted corrections', () => {
   it('applies only clinical candidates and preserves unknown text rather than runtime identity overrides', () => {
-    const state = populated();
+    const begun = beginParseRequest(populated());
+    const state = begun.state;
     const parsed = {
+      origin: begun.origin,
       fields: {
         bp: candidate({ systolic: 120, diastolic: 80 }), monthsPregnant: candidate(7), followUpDate: candidate('2026-12-04'),
         symptoms: state.visit.symptoms, medicinesGiven: state.visit.medicinesGiven,
@@ -217,8 +221,9 @@ describe('parser application and targeted corrections', () => {
 
   it('targeted answer changes only its field and retains unrelated confirmed facts plus original audit text', () => {
     const state = updateNotes(confirmed(), 'unknown extra 42', 'original transcript');
-    const next = applyTargetedParseResult(state, {
-      field: 'bp', candidate: candidate({ systolic: 150, diastolic: 100 }), source: 'typed',
+    const begun = beginTargetedParseRequest(state, 'bp');
+    const next = applyTargetedParseResult(begun.state, {
+      origin: begun.origin, field: 'bp', candidate: candidate({ systolic: 150, diastolic: 100 }), source: 'typed',
       transcript: '150 by 100, extra dosage 30', notes: 'extra dosage 30', evidenceSpans: [], ambiguities: [],
     });
     expect(next.visit.monthsPregnant).toEqual(state.visit.monthsPregnant);

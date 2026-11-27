@@ -154,11 +154,18 @@ describe('Phase 2 actual domain pipeline (U01–U28 and domain parts of I03/I04/
     }
   });
 
-  it('I22: mixed positive/negative symptom facts require clarification rather than schema loss', () => {
+  it('I22: mixed positive/negative symptom facts resolve per concept: bleeding absent, headache present, field not ambiguous', () => {
     const result = processTranscript(initial(), `${PRIMARY_TRANSCRIPT} bleeding nahi hai, sir dard hai.`, 'typed');
-    expect(result.state.visit.symptoms.state).toBe('ambiguous');
-    expect(result.state.visit.symptoms.evidence.join(' ')).toContain('bleeding nahi hai');
-    expect(prepareRecordFinalization(acknowledge(confirmRequired(result.state))).ok).toBe(false);
+    const { symptoms } = result.state.visit;
+    expect(symptoms.findings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ concept: 'bleeding', status: 'absent' }),
+      expect.objectContaining({ concept: 'headache', status: 'present' }),
+    ]));
+    expect(symptoms.findings?.find(({ concept }) => concept === 'bleeding')?.evidence.join(' ')).toContain('bleeding nahi hai');
+    expect(symptoms.state).toBe('needs_confirmation');
+    expect(symptoms.value).toEqual(expect.arrayContaining(['headache']));
+    expect(symptoms.value).not.toContain('bleeding');
+    expect(prepareRecordFinalization(acknowledge(confirmRequired(result.state))).ok).toBe(true);
   });
 });
 

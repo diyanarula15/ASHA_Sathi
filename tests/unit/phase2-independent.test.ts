@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createWorkingDraft } from '../../src/domain/draft';
 import { parseVisit, parseTargetedField } from '../../src/domain/parser/parseVisit';
 import {
-  acknowledgeFinalReview, applyParseResult, beginConfirmation, getSaveEligibility,
+  acknowledgeFinalReview, applyParseResult, beginConfirmation, beginParseRequest, getSaveEligibility,
   getNextRequiredField, initializeEngine, replaceFieldCandidate, respondToConfirmation, validateForFinalization,
   type EngineState, type FinalReviewInput,
 } from '../../src/domain/confirmation';
@@ -21,10 +21,15 @@ const beneficiary = createBeneficiaries(fixedClock)[0]!;
 const draft = createWorkingDraft(beneficiary, { clock: fixedClock, createId: () => 'qa-selected-P01' });
 const context = { draft, source: 'typed' as const };
 const parse = (text: string) => parseVisit(text, context);
+/** Setup only: binds the parse to a fresh request on this engine, as the production path does. */
+const applyParse = (state: EngineState, text: string): EngineState => {
+  const begun = beginParseRequest(state);
+  return applyParseResult(begun.state, parseVisit(text, { ...context, origin: begun.origin }));
+};
 const completeText = 'Follow-up 2026-12-04; बीपी १३०/९०; सात महीने; सिर दर्द नहीं है; IFA de diya.';
 
 function confirmed(): EngineState {
-  let state = applyParseResult(initializeEngine(draft, 'qa-session'), parse(completeText));
+  let state = applyParse(initializeEngine(draft, 'qa-session'), completeText);
   for (const field of REQUIRED_FIELD_ORDER) {
     state = beginConfirmation(state, field);
     expect(state.activePrompt).not.toBeNull();
@@ -181,7 +186,7 @@ describe('Independent confirmation and direct-finalization boundary review', () 
 
   it('rejects sparse or non-string evidence metadata at confirmation and finalization boundaries', () => {
     for (const evidence of [new Array<string>(1), [42] as unknown as string[]]) {
-      const before = applyParseResult(initializeEngine(draft, 'qa-session'), parse(completeText));
+      const before = applyParse(initializeEngine(draft, 'qa-session'), completeText);
       const edited = replaceFieldCandidate(before, 'bp', { ...before.visit.bp, evidence });
       expect(beginConfirmation(edited, 'bp').activePrompt).toBeNull();
       expect(getSaveEligibility(edited).reasons).toContainEqual(expect.objectContaining({ code: 'REQUIRED_FIELD_INVALID', field: 'bp' }));
@@ -189,7 +194,7 @@ describe('Independent confirmation and direct-finalization boundary review', () 
   });
 
   it('rejects a confirmation response scoped to another patient or session', () => {
-    const state = beginConfirmation(applyParseResult(initializeEngine(draft, 'qa-session'), parse(completeText)), 'bp');
+    const state = beginConfirmation(applyParse(initializeEngine(draft, 'qa-session'), completeText), 'bp');
     const prompt = state.activePrompt!;
     for (const patch of [{ beneficiaryId: 'P05' }, { sessionId: 'old-session' }, { version: prompt.version + 1 }]) {
       const result = respondToConfirmation(state, { ...prompt, ...patch, response: 'haan' }, fixedClock);
@@ -206,7 +211,7 @@ describe('Independent confirmation and direct-finalization boundary review', () 
   });
 
   it('does not accept fabricated confirmed flags without genuine current receipts', () => {
-    const clone = structuredClone(applyParseResult(initializeEngine(draft, 'qa-session'), parse(completeText)));
+    const clone = structuredClone(applyParse(initializeEngine(draft, 'qa-session'), completeText));
     for (const field of REQUIRED_FIELD_ORDER) {
       clone.visit[field].state = 'confirmed';
       clone.visit[field].confirmedVersion = clone.visit[field].version;
@@ -234,7 +239,7 @@ describe('Independent confirmation and direct-finalization boundary review', () 
   });
 
   it('keeps unknown optional facts null while requiring their final acknowledgment', () => {
-    let state = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 128/82; 6 mahine; follow-up 2026-12-05'));
+    let state = applyParse(initializeEngine(draft, 'qa-session'), 'BP 128/82; 6 mahine; follow-up 2026-12-05');
     for (const field of REQUIRED_FIELD_ORDER) {
       state = beginConfirmation(state, field);
       state = respondToConfirmation(state, { ...state.activePrompt!, response: 'yes' }, fixedClock).state;
@@ -257,12 +262,15 @@ describe('Independent confirmation and direct-finalization boundary review', () 
   });
 
   it('confirms present candidates before asking for a missing higher-priority field', () => {
-    const state = applyParseResult(initializeEngine(draft, 'qa-session'), parse('7 mahine, 7 din baad'));
+    const state = applyParse(initializeEngine(draft, 'qa-session'), '7 mahine, 7 din baad');
     expect(getNextRequiredField(state)).toEqual({ field: 'monthsPregnant', action: 'confirm' });
   });
 
-  it('does not accept mixed positive/negative symptom facts through a final acknowledgment', () => {
-    let state = applyParseResult(initializeEngine(draft, 'qa-session'), parse(`${completeText} bleeding hai`));
+  // Phase 2 correction: cross-concept mixes ("सिर दर्द नहीं है … bleeding hai") now resolve per
+  // concept. The safety property under test is unchanged: a contradictory finding for the SAME
+  // concept cannot be pushed through by a final acknowledgment.
+  it('does not accept contradictory symptom facts through a final acknowledgment', () => {
+    let state = applyParse(initializeEngine(draft, 'qa-session'), `${completeText} sir dard hai`);
     for (const field of REQUIRED_FIELD_ORDER) {
       state = beginConfirmation(state, field);
       state = respondToConfirmation(state, { ...state.activePrompt!, response: 'haan' }, fixedClock).state;
@@ -282,22 +290,22 @@ function savedRecord(id: string): Visit {
 
 describe('Independent review-rule and claim-integrity review', () => {
   it('uses the OR threshold, rejects invalid readings, and keeps negated symptoms out of combination flags', () => {
-    const visit = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 139/90, sir dard nahi hai')).visit;
+    const visit = applyParse(initializeEngine(draft, 'qa-session'), 'BP 139/90, sir dard nahi hai').visit;
     expect(evaluateProvisionalReview(visit).flags.map(({ code }) => code)).toEqual(['BP_REVIEW']);
-    const invalid = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 13/90')).visit;
+    const invalid = applyParse(initializeEngine(draft, 'qa-session'), 'BP 13/90').visit;
     expect(evaluateProvisionalReview(invalid).flags).toEqual([]);
-    const normal = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 129/89')).visit;
+    const normal = applyParse(initializeEngine(draft, 'qa-session'), 'BP 129/89').visit;
     expect(evaluateProvisionalReview(normal).flags).toEqual([]);
   });
 
   it('requires real nonempty original evidence before generating provisional flags', () => {
-    const visit = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 139/90')).visit;
+    const visit = applyParse(initializeEngine(draft, 'qa-session'), 'BP 139/90').visit;
     const withoutEvidence = { ...visit, bp: { ...visit.bp, evidence: new Array<string>(1) } };
     expect(evaluateProvisionalReview(withoutEvidence).flags).toEqual([]);
   });
 
   it('does not evaluate notes as clinical evidence and returns all actual positive reasons', () => {
-    const state = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 150/100, bleeding hai, sir dard'));
+    const state = applyParse(initializeEngine(draft, 'qa-session'), 'BP 150/100, bleeding hai, sir dard');
     const result = evaluateProvisionalReview(state.visit);
     expect(result.flags.map(({ code }) => code)).toEqual(['BP_REVIEW', 'BLEEDING_REVIEW', 'BP_WITH_SYMPTOMS']);
     expect(result.flags.find(({ code }) => code === 'BP_WITH_SYMPTOMS')!.evidence.join(' ')).toContain('BP 150/100');
@@ -306,7 +314,7 @@ describe('Independent review-rule and claim-integrity review', () => {
   });
 
   it('allows configured thresholds with stable codes and rejects a tampered final candidate', () => {
-    const visit = applyParseResult(initializeEngine(draft, 'qa-session'), parse('BP 128/84')).visit;
+    const visit = applyParse(initializeEngine(draft, 'qa-session'), 'BP 128/84').visit;
     const result = evaluateProvisionalReview(visit, { version: 'qa-custom', systolicThreshold: 125, diastolicThreshold: 85 });
     expect(result).toMatchObject({ mode: 'provisional', ruleVersion: 'qa-custom' });
     expect(result.flags.map(({ code }) => code)).toEqual(['BP_REVIEW']);

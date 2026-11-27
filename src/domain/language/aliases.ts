@@ -9,8 +9,8 @@ function freezeAliases<K extends string>(aliases: Record<K, readonly string[]>):
 export const SYMPTOM_ALIASES = freezeAliases<SymptomCode>({
   swelling: ['soojan', 'sujan', 'सूजन'],
   fever: ['bukhaar', 'bukhar', 'tav', 'बुखार', 'बुख़ार', 'ताव'],
-  headache: ['sir dard', 'sar dard', 'matho dukhe', 'सिर दर्द', 'सर दर्द', 'माथो दुखे'],
-  bleeding: ['bleeding', 'khoon aana', 'khoon aa raha', 'khoon aa raha hai', 'रक्तस्राव', 'खून आना', 'खून आ रहा', 'खून आ रहा है'],
+  headache: ['sir dard', 'sar dard', 'sir mein dard', 'sar mein dard', 'matho dukhe', 'सिर दर्द', 'सर दर्द', 'सिर में दर्द', 'माथो दुखे'],
+  bleeding: ['bleeding', 'ब्लीडिंग', 'khoon aana', 'khoon aa raha', 'khoon aa raha hai', 'blood aa raha', 'blood aa raha hai', 'khoon beh', 'khoon behna', 'रक्तस्राव', 'खून आना', 'खून आ रहा', 'खून आ रहा है', 'खून बह'],
   blurred_vision: [
     'aankhon ke aage dhundhla', 'ankhon ke aage dhundhla', 'dhundhla dikhna',
     'धुंधला दिखना', 'आंखों के आगे धुंधला', 'आँखों के आगे धुंधला', 'धुंधली नज़र', 'धुंधली नजर',

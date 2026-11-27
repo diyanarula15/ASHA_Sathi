@@ -256,7 +256,7 @@ describe('parser safety, context and targeted answers', () => {
     expect(result.notes).toContain('foobar');
   });
 
-  it.each(['bleeding nahi hai, sir dard', 'bleeding hai, bleeding nahi hai', 'sir dard nahi hai bleeding hai'])('requires clarification for mixed/contradictory optional facts: %s', (text) => {
+  it.each(['bleeding hai, bleeding nahi hai'])('requires clarification for mixed/contradictory optional facts: %s', (text) => {
     const result = parse(text);
     expect(result.fields.symptoms).toMatchObject({ state: 'ambiguous', value: null });
     expect(result.notes).toBe(text);

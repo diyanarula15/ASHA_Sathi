@@ -1,7 +1,16 @@
 import { isISODate } from '../date';
 import { SYMPTOMS, type ClinicalField } from '../engineContracts';
+import { summarizeFindings } from '../findings';
+import type { FindingContext, FindingStatus, ReportedFinding } from '../types';
 
 export type ValidationResult = { valid: boolean; errors: string[] };
+
+const FINDING_STATUSES: readonly FindingStatus[] = ['present', 'absent', 'ambiguous', 'not_reported', 'unresolved'];
+const FINDING_CONTEXTS: readonly FindingContext[] = [
+  'reported', 'negated', 'conditional', 'hypothetical', 'discussion', 'instruction',
+  'planned', 'historical', 'question', 'uncertain', 'contradictory', 'alternative',
+  'unspecified', 'clarified', 'acknowledged_unknown',
+];
 
 function result(errors: string[]): ValidationResult {
   return { valid: errors.length === 0, errors };
@@ -48,6 +57,43 @@ export function validateOptionalList(field: 'symptoms' | 'medicinesGiven', value
   const errors: string[] = [];
   if (value.some((item: string) => !allowed.includes(item))) errors.push('UNSUPPORTED_OPTIONAL_VALUE');
   if (new Set(value).size !== value.length) errors.push('DUPLICATE_OPTIONAL_VALUE');
+  return result(errors);
+}
+
+/**
+ * Per-concept findings for an optional field. `value` must equal the present concepts that
+ * summarizeFindings derives from the findings (same order), so value and findings cannot diverge.
+ */
+export function validateOptionalFindings(field: 'symptoms' | 'medicinesGiven', value: unknown, findings: unknown): ValidationResult {
+  if (!Array.isArray(findings)) return result(['FINDINGS_ARRAY_REQUIRED']);
+  const allowed: readonly string[] = field === 'symptoms' ? SYMPTOMS : ['IFA', 'TT'];
+  const sentinel = field === 'symptoms' ? 'all_symptoms_absent' : 'all_medicines_absent';
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const item of Array.from(findings as unknown[])) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      errors.push('FINDING_OBJECT_REQUIRED');
+      continue;
+    }
+    const { concept, status, context, evidence } = item as Record<string, unknown>;
+    const isSentinel = concept === sentinel;
+    if (typeof concept !== 'string' || (!allowed.includes(concept) && !isSentinel)) errors.push('UNSUPPORTED_OPTIONAL_VALUE');
+    else if (seen.has(concept)) errors.push('DUPLICATE_OPTIONAL_VALUE');
+    else seen.add(concept);
+    if (typeof status !== 'string' || !FINDING_STATUSES.includes(status as FindingStatus)) errors.push('FINDING_STATUS_INVALID');
+    // A general-absence claim can be denied (absent), contested (ambiguous) or acknowledged as
+    // unknown (unresolved); it can never be an affirmative concept.
+    else if (isSentinel && status !== 'absent' && status !== 'ambiguous' && status !== 'unresolved') errors.push('FINDING_STATUS_INVALID');
+    if (typeof context !== 'string' || !FINDING_CONTEXTS.includes(context as FindingContext)) errors.push('FINDING_CONTEXT_INVALID');
+    if (!Array.isArray(evidence) || evidence.length === 0
+      || Array.from(evidence as unknown[]).some((text) => typeof text !== 'string' || text.trim().length === 0)) {
+      errors.push('FINDING_EVIDENCE_REQUIRED');
+    }
+  }
+  if (errors.length === 0) {
+    const expected = summarizeFindings(findings as ReportedFinding[]).value;
+    if (JSON.stringify(value) !== JSON.stringify(expected)) errors.push('FINDINGS_VALUE_MISMATCH');
+  }
   return result(errors);
 }
 

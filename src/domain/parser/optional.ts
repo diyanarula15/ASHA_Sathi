@@ -1,102 +1,329 @@
-import type { ClinicalField, ParseContext } from '../engineContracts';
+import type { EvidenceSpan, ParseContext } from '../engineContracts';
+import { mergeFindings, summarizeFindings } from '../findings';
 import { BP_ANCHORS, FOLLOW_UP_ANCHORS, MEDICINE_ALIASES, SYMPTOM_ALIASES } from '../language/aliases';
+import { normalizeTranscript } from '../language/normalize';
+import type { FindingContext, FindingStatus, ReportedFinding } from '../types';
 import { candidate, clauseBounds, evidenceSpan, indices, missing, phraseMatches, type ParsedField, type Token, type TokenMatch } from './common';
 
-const negatives = new Set(['nahi', 'nahin', 'naheen', 'नहीं', 'नही', 'नहि', 'not', 'no', 'बिना']);
-const uncertainty = new Set(['shayad', 'शायद', 'maybe', 'unclear', 'possibly', 'पता', 'संभव', 'ya', 'या', 'or']);
-const copulas = new Set(['hai', 'hain', 'tha', 'thi', 'है', 'हैं', 'था', 'थी', 'is', 'was', 'present']);
-const given = new Set(['diya', 'di', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'administered', 'लगाया', 'लगाई', 'लगायी']);
-const givingGlue = new Set(['de', 'दे', 'di', 'दी']);
-const plans = new Set(['dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे', 'planned', 'planning', 'plan']);
-const discussions = new Set(['baat', 'बात', 'bare', 'बारे', 'discussed', 'discussion']);
-const futurePassives = new Set(['jayega', 'jaayega', 'jaega', 'jayegi', 'jaayegi', 'jaegi', 'jayenge', 'jaayenge', 'जाएगा', 'जायेगा', 'जाएगी', 'जायेंगे', 'जाएंगे', 'will']);
-const generalSymptomAbsence = ['no symptoms', 'koi lakshan nahi', 'कोई लक्षण नहीं'];
-const generalMedicineAbsence = ['no medicines given', 'koi dawa nahi di', 'कोई दवा नहीं दी'];
+/*
+ * Reusable cue sets. Every phrase is tokenized with the transcript normalizer, so Roman and
+ * Devanagari spellings match the same way. No cue here is tied to a test sentence.
+ */
+const cues = (phrases: readonly string[]): readonly (readonly string[])[] =>
+  phrases.map((phrase) => normalizeTranscript(phrase).tokens.map(({ text }) => text));
+const wordSet = (list: readonly string[]): ReadonlySet<string> =>
+  new Set(list.map((word) => normalizeTranscript(word).text));
 
-type Mention = TokenMatch & { code: string };
-type Report = Mention & { state: 'present' | 'absent' | 'ambiguous' | 'unknown'; range: TokenMatch; consumed: number[] };
+const NEGATIVE = wordSet(['nahi', 'nahin', 'naheen', 'नहीं', 'नही', 'नहि', 'not', 'no', 'बिना']);
+const COPULA_PHRASES = ['hai', 'hain', 'है', 'हैं', 'is'];
+const COPULA = wordSet(COPULA_PHRASES);
+/** Administration verbs. One list feeds both the classifier cues and consumption. */
+const ADMIN_PHRASES = [
+  'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'administered',
+  'लगाया', 'लगाई', 'लगायी', 'lagaya', 'lagayi', 'lagai', 'lag gaya',
+];
+const ADMIN_CUES = cues(ADMIN_PHRASES);
+const GIVING_GLUE = wordSet(['de', 'दे']);
+/** Future auxiliaries of a passive ("... jayega"); they follow a participle such as "lagaya". */
+const FUTURE_AUX_CUES = cues([
+  'jayega', 'jaayega', 'jaega', 'jayegi', 'jaayegi', 'jaegi', 'jayenge', 'jaayenge',
+  'जाएगा', 'जायेगा', 'जाएगी', 'जायेंगे', 'जाएंगे',
+]);
+/** Infinitive or future plan verbs; "kal" alone is yesterday and never a plan. */
+const PLAN_VERB_CUES = cues(['dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे', 'planned', 'planning', 'plan', 'will']);
+const FUTURE_CUES = [...FUTURE_AUX_CUES, ...PLAN_VERB_CUES];
+const PROGRESSIVE_CUES = cues(['raha hai', 'rahi hai', 'rahe hai', 'rahe hain', 'रहा है', 'रही है', 'रहे हैं']);
+const COPULA_CUES = cues(COPULA_PHRASES);
+/** Verb-like tokens that state a fact; the first one after a mention closes its own clause. */
+const PREDICATE_CUES = [...COPULA_CUES, ...PROGRESSIVE_CUES, ...ADMIN_CUES, ...FUTURE_CUES];
+const COORDINATORS = wordSet(['aur', 'और', 'and', 'tatha', 'तथा']);
+const ALTERNATIVES = wordSet(['ya', 'या', 'or']);
+const BHI = wordSet(['bhi', 'भी']);
 
-function mentions(tokens: readonly Token[], aliases: Readonly<Record<string, readonly string[]>>): Mention[] {
-  return Object.entries(aliases).flatMap(([code, phrases]) => phraseMatches(tokens, phrases).map((match) => ({ ...match, code })))
-    .sort((a, b) => a.start - b.start || b.end - a.end);
+const QUESTION = cues(['ya nahi', 'या नहीं', 'ki nahi', 'kya', 'क्या']);
+const UNCERTAIN = cues([
+  'ho sakti', 'ho sakta', 'ho sakte', 'हो सकती', 'हो सकता', 'हो सकते',
+  'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
+  'pata nahi', 'pata nahin', 'पता',
+]);
+const HISTORY = cues(['pehle', 'पहले', 'pichhle', 'पिछले']);
+const PAST_COPULA = cues(['tha', 'thi', 'था', 'थी', 'was']);
+const CURRENT = cues(['ab bhi', 'abhi bhi', 'अब भी', 'still']);
+const CONDITIONAL = cues([
+  'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'hone par', 'hone pe', 'होने पर', 'होने पे',
+  'ho to', 'ho toh', 'हो तो', 'ho jaye to', 'jab', 'जब', 'when',
+]);
+const INSTRUCTION = cues(['batana', 'batayen', 'bataye', 'बताना', 'बताएं', 'बताएँ', 'dikhana', 'दिखाना', 'dhyan rakhna']);
+const DISCUSSION = cues(['baat', 'बात', 'baare', 'bare', 'बारे', 'samjhaya', 'समझाया', 'jaankari', 'जानकारी', 'discussed']);
+/** Clause-interrupting cues: a predicate before one of these closes the fact it states. */
+const INTERRUPTING = [...CONDITIONAL, ...INSTRUCTION, ...DISCUSSION];
+
+/** Words that may precede a mention inside the same clause and belong to its scope. */
+const QUALIFIER = wordSet([
+  'nahi', 'nahin', 'naheen', 'नहीं', 'नही', 'नहि', 'not', 'no', 'बिना',
+  'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
+  'kya', 'क्या', 'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'jab', 'जब', 'when',
+  'pehle', 'पहले', 'pichhle', 'पिछले', 'ab', 'abhi', 'bhi', 'अब', 'भी', 'still',
+]);
+
+const GENERAL_SYMPTOM_ABSENCE = ['no symptoms', 'koi lakshan nahi', 'कोई लक्षण नहीं'];
+const GENERAL_MEDICINE_ABSENCE = ['no medicines given', 'koi dawa nahi di', 'कोई दवा नहीं दी'];
+
+type Mention = TokenMatch & { code: string; general: boolean };
+type Group = { members: Mention[]; alternative: boolean; joiners: number[] };
+type Unit = Group & { range: TokenMatch; prefixStart: number; general: boolean };
+type Outcome = { status: FindingStatus; context: FindingContext };
+
+function findMentions(tokens: readonly Token[], aliases: Readonly<Record<string, readonly string[]>>): Mention[] {
+  const found = Object.entries(aliases).flatMap(([code, phrases]) =>
+    phraseMatches(tokens, phrases).map((match) => ({ ...match, code, general: code.startsWith('all_') })));
+  found.sort((a, b) => a.start - b.start || b.end - a.end);
+  const kept: Mention[] = [];
+  for (const mention of found) {
+    const last = kept[kept.length - 1];
+    if (!last || mention.start >= last.end) kept.push(mention);
+  }
+  return kept;
 }
 
-function symptomMentions(tokens: readonly Token[]): Mention[] {
-  return mentions(tokens, { ...SYMPTOM_ALIASES, all_symptoms_absent: generalSymptomAbsence });
+function symptomMentionsOf(tokens: readonly Token[]): Mention[] {
+  return findMentions(tokens, { ...SYMPTOM_ALIASES, all_symptoms_absent: GENERAL_SYMPTOM_ABSENCE });
 }
 
-function medicineMentions(tokens: readonly Token[]): Mention[] {
-  return mentions(tokens, { ...MEDICINE_ALIASES, all_medicines_absent: generalMedicineAbsence });
+function medicineMentionsOf(tokens: readonly Token[]): Mention[] {
+  return findMentions(tokens, { ...MEDICINE_ALIASES, all_medicines_absent: GENERAL_MEDICINE_ABSENCE });
 }
 
-function scopeFor(tokens: readonly Token[], mention: Mention, allMentions: readonly Mention[], otherAnchors: readonly TokenMatch[]): TokenMatch {
-  const bounds = clauseBounds(tokens, mention.start);
-  const next = [...allMentions, ...otherAnchors].filter((match) => match.start >= mention.end).sort((a, b) => a.start - b.start)[0];
-  const prefixStart = (match: TokenMatch) => {
-    const localBounds = clauseBounds(tokens, match.start);
-    let start = match.start;
-    while (start > localBounds.start && (negatives.has(tokens[start - 1]?.text ?? '') || uncertainty.has(tokens[start - 1]?.text ?? ''))) start -= 1;
-    return start;
-  };
-  // A preposed qualifier for the next fact is excluded from this fact's suffix.
-  // This keeps "bleeding hai no sir dard" from negating the reported bleeding.
-  return { start: prefixStart(mention), end: Math.max(mention.end, Math.min(bounds.end, next ? prefixStart(next) : bounds.end)) };
+/** End index of a cue starting at `index`, or null when no cue starts there. */
+function cueEndAt(words: readonly string[], index: number, list: readonly (readonly string[])[]): number | null {
+  for (const cue of list) {
+    if (cue.every((part, offset) => words[index + offset] === part)) return index + cue.length;
+  }
+  return null;
 }
 
-function reportMention(tokens: readonly Token[], mention: Mention, allMentions: readonly Mention[], otherAnchors: readonly TokenMatch[], medicine: boolean): Report {
-  const range = scopeFor(tokens, mention, allMentions, otherAnchors);
-  const segment = tokens.slice(range.start, range.end);
-  const negativeTokens = segment.filter(({ text }) => negatives.has(text));
-  const uncertain = segment.some(({ text }) => uncertainty.has(text)) || tokens[range.end]?.text === '?' || tokens[range.start - 1]?.text === '?';
-  const administered = segment.some(({ text }) => given.has(text));
-  const planned = segment.some(({ text }) => plans.has(text) || discussions.has(text));
-  const futurePassive = segment.some(({ text }) => futurePassives.has(text));
-  let state: Report['state'];
-  if (uncertain || negativeTokens.length > 1 || (medicine && administered && planned)) state = 'ambiguous';
-  else if (medicine && futurePassive) state = 'unknown';
-  else if (medicine && !administered) state = negativeTokens.length ? 'ambiguous' : 'unknown';
-  else if (negativeTokens.length) state = 'absent';
-  else state = 'present';
+function containsCue(words: readonly string[], list: readonly (readonly string[])[]): boolean {
+  return words.some((_, index) => cueEndAt(words, index, list) !== null);
+}
 
-  // Unknown adjectives, dialect, numbers and dosage units are not consumed.
-  const consumed = indices(mention.start, mention.end);
-  if (state === 'present' || state === 'absent') {
-    for (let index = range.start; index < range.end; index += 1) {
-      const word = tokens[index]?.text ?? '';
-      if (negatives.has(word) || copulas.has(word) || (medicine && (given.has(word) || givingGlue.has(word)))) consumed.push(index);
+/** Every token covered by an occurrence of any cue in the range. */
+function coveredIndexes(words: readonly string[], from: number, to: number, list: readonly (readonly string[])[]): number[] {
+  const covered: number[] = [];
+  for (let index = from; index < to; index += 1) {
+    const end = cueEndAt(words, index, list);
+    if (end !== null) covered.push(...indices(index, Math.min(end, to)));
+  }
+  return covered;
+}
+
+/** Walks back over qualifiers only, never past the clause floor or a non-qualifier word. */
+function walkBack(tokens: readonly Token[], index: number, floor: number): number {
+  let start = index;
+  while (start > floor && QUALIFIER.has(tokens[start - 1]!.text)) start -= 1;
+  return start;
+}
+
+/** A single coordinator or comma between two mentions joins them (no predicate between). */
+function joinKind(word: string): 'alternative' | 'coordination' | null {
+  if (ALTERNATIVES.has(word)) return 'alternative';
+  if (COORDINATORS.has(word) || word === ',') return 'coordination';
+  return null;
+}
+
+function groupMentions(tokens: readonly Token[], mentions: readonly Mention[]): Group[] {
+  const groups: Group[] = [];
+  for (const mention of mentions) {
+    const group = groups[groups.length - 1];
+    const previous = group?.members[group.members.length - 1];
+    const kind = group && previous && !previous.general && !mention.general && mention.start - previous.end === 1
+      ? joinKind(tokens[previous.end]!.text)
+      : null;
+    if (group && previous && kind) {
+      group.members.push(mention);
+      group.joiners.push(previous.end);
+      group.alternative = group.alternative || kind === 'alternative';
+    } else {
+      groups.push({ members: [mention], alternative: false, joiners: [] });
     }
   }
-  return { ...mention, state, range, consumed };
+  return groups;
 }
 
-function collect(field: ClinicalField, transcript: string, tokens: readonly Token[], context: ParseContext, reports: readonly Report[]): ParsedField<string[]> {
-  if (!reports.length) return missing();
-  const spans = reports.map(({ range }) => evidenceSpan(field, transcript, tokens, range)).filter((span) => span !== null);
-  const present = reports.filter(({ state }) => state === 'present');
-  const absent = reports.filter(({ state }) => state === 'absent');
-  // A string[] cannot encode separate positive/negative facts safely. Keep all
-  // original details and demand clarification rather than silently dropping one.
-  if (reports.some(({ state }) => state === 'ambiguous') || (present.length > 0 && absent.length > 0)) {
-    return candidate<string[]>(null, 'ambiguous', context.source, spans, [], 'OPTIONAL_FACTS_REQUIRE_CLARIFICATION');
+/**
+ * Where a predicate (copula, progressive, administration or plan verb) closes the fact it
+ * states. When an interrupting cue (conditional, instruction, discussion) follows that
+ * predicate, the later cue starts a separate clause; the predicate run ends the fact here.
+ */
+function predicateCut(tokens: readonly Token[], first: Mention, last: Mention, end: number): number | null {
+  const words = tokens.map(({ text }) => text);
+  for (let index = first.start; index < end; index += 1) {
+    if (cueEndAt(words, index, PREDICATE_CUES) === null) continue;
+    let predicateEnd = index;
+    let next = cueEndAt(words, predicateEnd, PREDICATE_CUES);
+    while (next !== null) {
+      predicateEnd = next;
+      next = cueEndAt(words, predicateEnd, PREDICATE_CUES);
+    }
+    const cut = Math.min(end, Math.max(predicateEnd, last.end));
+    for (let probe = cut; probe < end; probe += 1) {
+      if (cueEndAt(words, probe, INTERRUPTING) !== null) return cut;
+    }
+    return null;
   }
-  if (!present.length && !absent.length) return candidate<string[]>(null, 'missing', context.source, spans);
-  const value = [...new Set(present.map(({ code }) => code))];
-  const consumed = reports.filter(({ state }) => state !== 'unknown').flatMap(({ consumed }) => consumed);
-  return candidate(value, 'needs_confirmation', context.source, spans, consumed);
+  return null;
+}
+
+/**
+ * Scope of one unit (a mention or a coordinated group): preposed qualifiers, the group's
+ * shared predicate, bounded by the next anchor, the clause end and any predicate cut.
+ */
+function unitScope(tokens: readonly Token[], members: readonly Mention[], anchors: readonly TokenMatch[]): { range: TokenMatch; prefixStart: number } {
+  const first = members[0]!;
+  const last = members[members.length - 1]!;
+  const prefixStart = walkBack(tokens, first.start, clauseBounds(tokens, first.start).start);
+  let end = clauseBounds(tokens, last.start, members.length === 1).end;
+  const next = anchors.filter((anchor) => anchor.start >= last.end).sort((a, b) => a.start - b.start)[0];
+  if (next) end = Math.min(end, walkBack(tokens, next.start, clauseBounds(tokens, next.start).start));
+  end = Math.max(last.end, end);
+  const cut = predicateCut(tokens, first, last, end);
+  if (cut !== null) end = cut;
+  return { range: { start: prefixStart, end }, prefixStart };
+}
+
+function classify(tokens: readonly Token[], unit: Unit, medicine: boolean): Outcome {
+  const segment = tokens.slice(unit.range.start, unit.range.end).map(({ text }) => text);
+  const has = (list: readonly (readonly string[])[]) => containsCue(segment, list);
+  const attachedQuestion = tokens[unit.range.start - 1]?.text === '?' || tokens[unit.range.end]?.text === '?';
+  if (attachedQuestion || has(QUESTION)) return { status: 'ambiguous', context: 'question' };
+  if (has(UNCERTAIN)) return { status: 'ambiguous', context: 'uncertain' };
+  if ((has(HISTORY) || has(PAST_COPULA)) && !has(CURRENT)) return { status: 'ambiguous', context: 'historical' };
+  if (unit.alternative) return { status: 'ambiguous', context: 'alternative' };
+  if (has(CONDITIONAL)) return { status: 'not_reported', context: 'conditional' };
+  if (has(INSTRUCTION)) return { status: 'not_reported', context: 'instruction' };
+  if (has(DISCUSSION)) return { status: 'not_reported', context: 'discussion' };
+  // A participle directly followed by a future auxiliary ("lagaya jayega") is one planned
+  // passive predicate, not a completed administration.
+  const completedAdmin = segment.some((_, index) => {
+    const end = cueEndAt(segment, index, ADMIN_CUES);
+    return end !== null && cueEndAt(segment, end, FUTURE_AUX_CUES) === null;
+  });
+  if (medicine && completedAdmin && has(FUTURE_CUES)) return { status: 'ambiguous', context: 'contradictory' };
+  if (medicine && has(FUTURE_CUES)) return { status: 'not_reported', context: 'planned' };
+  if (medicine && !completedAdmin && !has(ADMIN_CUES)) {
+    // "IFA diya aur TT bhi": "also" after a coordinator cannot be attributed to a verb-less medicine.
+    const afterCoordinator = COORDINATORS.has(tokens[unit.prefixStart - 1]?.text ?? '');
+    if (afterCoordinator && segment.some((word) => BHI.has(word))) return { status: 'ambiguous', context: 'uncertain' };
+    return { status: 'not_reported', context: 'unspecified' };
+  }
+  const negated = unit.general || segment.some((word) => NEGATIVE.has(word));
+  return negated ? { status: 'absent', context: 'negated' } : { status: 'present', context: 'reported' };
+}
+
+/**
+ * "Bleeding aur khoon nahi hai": a bare mention joined by a coordinator to a conjunct that
+ * states a predicate or negation (without naming a known fact) cannot be settled.
+ */
+function bareBeforeCoordinatedPredicate(tokens: readonly Token[], unit: Unit, anchors: readonly TokenMatch[]): boolean {
+  const words = tokens.map(({ text }) => text);
+  const own = words.slice(unit.range.start, unit.range.end);
+  if (containsCue(own, PREDICATE_CUES) || own.some((word) => NEGATIVE.has(word))) return false;
+  if (!COORDINATORS.has(words[unit.range.end] ?? '')) return false;
+  const conjunctStart = unit.range.end + 1;
+  const nextAnchor = anchors.filter((anchor) => anchor.start >= conjunctStart).sort((a, b) => a.start - b.start)[0];
+  const conjunctEnd = Math.min(clauseBounds(tokens, conjunctStart, false).end, nextAnchor?.start ?? Number.POSITIVE_INFINITY);
+  const conjunct = words.slice(conjunctStart, conjunctEnd);
+  return conjunct.some((word) => NEGATIVE.has(word)) || containsCue(conjunct, PREDICATE_CUES);
+}
+
+function consumedTokens(tokens: readonly Token[], unit: Unit, medicine: boolean): number[] {
+  const words = tokens.map(({ text }) => text);
+  const result = [...unit.members.flatMap((member) => indices(member.start, member.end)), ...unit.joiners];
+  for (let index = unit.range.start; index < unit.range.end; index += 1) {
+    const word = words[index]!;
+    if (NEGATIVE.has(word) || COPULA.has(word) || (medicine && GIVING_GLUE.has(word))) result.push(index);
+  }
+  if (medicine) result.push(...coveredIndexes(words, unit.range.start, unit.range.end, ADMIN_CUES));
+  return result;
+}
+
+const contradictory = (): Outcome => ({ status: 'ambiguous', context: 'contradictory' });
+
+function parseOptional(field: 'symptoms' | 'medicinesGiven', transcript: string, tokens: readonly Token[], context: ParseContext): ParsedField<string[]> {
+  const medicine = field === 'medicinesGiven';
+  const own = medicine ? medicineMentionsOf(tokens) : symptomMentionsOf(tokens);
+  if (!own.length) return missing();
+  const other = medicine ? symptomMentionsOf(tokens) : medicineMentionsOf(tokens);
+  const anchors: TokenMatch[] = [...own, ...other, ...phraseMatches(tokens, BP_ANCHORS), ...phraseMatches(tokens, FOLLOW_UP_ANCHORS)];
+
+  const units: Unit[] = groupMentions(tokens, own).map((group) => ({
+    ...group,
+    ...unitScope(tokens, group.members, anchors),
+    general: group.members[0]!.general,
+  }));
+  const outcomes: Outcome[] = units.map((unit) => classify(tokens, unit, medicine));
+
+  units.forEach((unit, index) => {
+    const outcome = outcomes[index]!;
+    const settled = outcome.status === 'present' || (outcome.status === 'not_reported' && outcome.context === 'unspecified');
+    if (!unit.general && unit.members.length === 1 && settled && bareBeforeCoordinatedPredicate(tokens, unit, anchors)) {
+      outcomes[index] = { status: 'ambiguous', context: 'uncertain' };
+    }
+  });
+
+  // "bleeding hai no sir dard": a preposed negative directly after a present predicate
+  // cannot be attributed safely, so both facts need clarification.
+  for (let index = 1; index < units.length; index += 1) {
+    const previous = units[index - 1]!;
+    const current = units[index]!;
+    const prefix = tokens.slice(current.prefixStart, current.members[0]!.start).map(({ text }) => text);
+    if (previous.range.end === current.prefixStart && prefix.some((word) => NEGATIVE.has(word))
+      && outcomes[index - 1]!.status === 'present' && outcomes[index]!.status === 'absent') {
+      outcomes[index - 1] = contradictory();
+      outcomes[index] = contradictory();
+    }
+  }
+
+  // "no symptoms, bleeding hai": a general absence contradicted by a present concept.
+  const generalAbsent = units.some((unit, index) => unit.general && outcomes[index]!.status === 'absent');
+  const conceptPresent = units.some((unit, index) => !unit.general && outcomes[index]!.status === 'present');
+  if (generalAbsent && conceptPresent) {
+    units.forEach((unit, index) => {
+      if (unit.general || outcomes[index]!.status === 'present') outcomes[index] = contradictory();
+    });
+  }
+
+  const spanOf = (unit: Unit): EvidenceSpan | null => evidenceSpan(field, transcript, tokens, unit.range);
+  const mentionFindings: ReportedFinding[] = units.flatMap((unit, index) => {
+    const span = spanOf(unit);
+    const outcome = outcomes[index]!;
+    return unit.members.map((member) => ({
+      concept: member.code,
+      status: outcome.status,
+      context: outcome.context,
+      evidence: span ? [span.text] : [],
+    }));
+  });
+  const findings = mergeFindings(mentionFindings);
+  const settledStatus = new Map(findings.map(({ concept, status }) => [concept, status]));
+  const summary = summarizeFindings(findings);
+
+  const established = (status: FindingStatus | undefined) => status === 'present' || status === 'absent';
+  const consumed = units.flatMap((unit, index) => {
+    if (!established(outcomes[index]!.status) || !unit.members.every((member) => established(settledStatus.get(member.code)))) return [];
+    return consumedTokens(tokens, unit, medicine);
+  });
+  const spans = units.map(spanOf).filter((span): span is EvidenceSpan => span !== null);
+
+  const result = candidate<string[]>(summary.value, summary.state, context.source, spans, consumed,
+    summary.state === 'ambiguous' ? 'OPTIONAL_FACTS_REQUIRE_CLARIFICATION' : undefined);
+  result.candidate.findings = findings;
+  return result;
 }
 
 export function parseSymptoms(transcript: string, tokens: readonly Token[], context: ParseContext): ParsedField<string[]> {
-  const symptoms = symptomMentions(tokens);
-  const medicines = medicineMentions(tokens);
-  const otherAnchors = [...medicines, ...phraseMatches(tokens, BP_ANCHORS), ...phraseMatches(tokens, FOLLOW_UP_ANCHORS)];
-  return collect('symptoms', transcript, tokens, context,
-    symptoms.map((mention) => reportMention(tokens, mention, symptoms, otherAnchors, false)));
+  return parseOptional('symptoms', transcript, tokens, context);
 }
 
 export function parseMedicines(transcript: string, tokens: readonly Token[], context: ParseContext): ParsedField<string[]> {
-  const medicines = medicineMentions(tokens);
-  const symptoms = symptomMentions(tokens);
-  const otherAnchors = [...symptoms, ...phraseMatches(tokens, BP_ANCHORS), ...phraseMatches(tokens, FOLLOW_UP_ANCHORS)];
-  return collect('medicinesGiven', transcript, tokens, context,
-    medicines.map((mention) => reportMention(tokens, mention, medicines, otherAnchors, true)));
+  return parseOptional('medicinesGiven', transcript, tokens, context);
 }

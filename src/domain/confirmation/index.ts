@@ -2,20 +2,55 @@ import type { Clock } from '../clock';
 import { isISODate, isUTCInstant } from '../date';
 import {
   REQUIRED_FIELD_ORDER,
+  type ActiveParseRequest,
   type ClinicalField,
   type ClinicalValues,
   type DraftIdentity,
+  type ParseOrigin,
+  type ParseRejectionCode,
   type ParseResult,
   type RequiredField,
+  type TargetedParseOrigin,
   type TargetedParseResult,
 } from '../engineContracts';
 import { normalizeText } from '../language/normalize';
 import type { Field, Source, Visit } from '../types';
-import { validateClinicalField } from '../validation';
+import { validateClinicalField, validateOptionalFindings } from '../validation';
+import { mergeFindings, summarizeFindings } from '../findings';
+import type { ReportedFinding } from '../types';
+import type { FindingResolution, OptionalClarification, OptionalField } from '../engineContracts';
 
 const CLINICAL_FIELDS: readonly ClinicalField[] = [...REQUIRED_FIELD_ORDER, 'symptoms', 'medicinesGiven'];
 const OPTIONAL_FIELDS = ['symptoms', 'medicinesGiven'] as const;
 const SOURCES: readonly Source[] = ['browser', 'sample', 'typed', 'keypad'];
+
+export type OptionalFindingResolutionRequest = Readonly<{
+  draftId: string;
+  beneficiaryId: string;
+  sessionId: string;
+  field: OptionalField;
+  fieldVersion: number;
+  concept: string;
+  resolution: FindingResolution;
+  source: Source;
+  evidence: string;
+}>;
+
+export type OptionalFindingResolutionOutcome = {
+  state: EngineState;
+  outcome: 'applied' | 'rejected';
+  reason?: string;
+};
+
+export type RecordStatusSummary = {
+  missingRequired: RequiredField[];
+  invalidRequired: RequiredField[];
+  ambiguousRequired: RequiredField[];
+  unconfirmedRequired: RequiredField[];
+  invalidOptional: OptionalField[];
+  confirmedOptional: { field: OptionalField; findings: ReportedFinding[] }[];
+  optionalClarifications: OptionalClarification[];
+};
 
 export type ConfirmationPrompt = Readonly<{
   draftId: string;
@@ -46,7 +81,17 @@ export type EngineState = Readonly<{
   activePrompt: ConfirmationPrompt | null;
   confirmationReceipts: Partial<Record<RequiredField, ConfirmationReceipt>>;
   acknowledgement: FinalReviewAcknowledgement | null;
+  /** Monotonic per engine; feeds parse request IDs so a newer request supersedes older ones. */
+  requestSequence: number;
+  /** The single parse request whose result may still be applied. Null after cancel or consumption. */
+  activeParseRequest: ActiveParseRequest | null;
 }>;
+
+export type ParseApplyOutcome = {
+  state: EngineState;
+  outcome: 'applied' | 'rejected';
+  reason?: ParseRejectionCode;
+};
 
 export type SaveRejectionCode =
   | 'IDENTITY_MISMATCH' | 'INVALID_DRAFT' | 'REQUIRED_FIELD_MISSING'
@@ -95,7 +140,36 @@ function identityOf(visit: Visit): DraftIdentity {
 }
 
 function fieldValueKey(field: ClinicalField, value: Field<unknown>): string {
-  return keyOf([field, value.value, value.source, value.evidence]);
+  return keyOf([field, value.value, value.source, value.evidence, value.findings]);
+}
+
+function isOptionalField(field: ClinicalField): field is OptionalField {
+  return field === 'symptoms' || field === 'medicinesGiven';
+}
+
+/** An optional field carrying findings must have findings that validate against its value. */
+function optionalFindingsInvalid(field: OptionalField, value: Field<unknown>): boolean {
+  return value.findings !== undefined && !validateOptionalFindings(field, value.value, value.findings).valid;
+}
+
+const GENERAL_ABSENCE_SENTINEL: Record<OptionalField, string> = {
+  symptoms: 'all_symptoms_absent',
+  medicinesGiven: 'all_medicines_absent',
+};
+
+/**
+ * Findings are authoritative for optional fields with findings. The stored state is checked
+ * against the state derived from them: a derived 'ambiguous' blocks as unresolved, and a stored
+ * state that disagrees (other than stored 'confirmed' over derived 'needs_confirmation', which
+ * the acknowledgment check still verifies) is invalid. Returns null when the field is consistent.
+ */
+function optionalFindingsIssue(field: OptionalField, value: Field<unknown>): 'INVALID' | 'AMBIGUOUS' | null {
+  if (value.findings === undefined) return null;
+  if (!validateOptionalFindings(field, value.value, value.findings).valid) return 'INVALID';
+  const derived = summarizeFindings(value.findings).state;
+  if (derived === 'ambiguous') return 'AMBIGUOUS';
+  if (value.state !== derived && !(value.state === 'confirmed' && derived === 'needs_confirmation')) return 'INVALID';
+  return null;
 }
 
 /** Derived rule flags are recomputed after validation and never trusted as source facts. */
@@ -150,6 +224,8 @@ export function initializeEngine(draft: Visit, sessionId: string): EngineState {
     activePrompt: null,
     confirmationReceipts: {},
     acknowledgement: null,
+    requestSequence: 0,
+    activeParseRequest: null,
   });
 }
 
@@ -157,6 +233,22 @@ function candidateState<K extends ClinicalField>(state: EngineState, field: K, c
   const previous = state.visit[field];
   if (!Number.isSafeInteger(previous.version) || previous.version < 0) {
     throw new TypeError('Cannot edit a field with an invalid version.');
+  }
+  if (isOptionalField(field) && candidate.findings !== undefined) {
+    // Findings are authoritative: the claimed state is ignored and re-derived from them.
+    const findings = freezeClone(candidate.findings);
+    const valid = validateOptionalFindings(field, candidate.value, findings).valid;
+    const summary = valid ? summarizeFindings(findings) : null;
+    return {
+      value: summary ? summary.value as Field<ClinicalValues[K]>['value'] : candidate.value,
+      state: summary ? summary.state : 'invalid',
+      source: candidate.source,
+      evidence: candidate.evidence,
+      findings,
+      version: previous.version + 1,
+      confirmedVersion: null,
+      confirmedAt: null,
+    };
   }
   let nextState = candidate.state;
   if (candidate.value === null) {
@@ -195,8 +287,7 @@ export function replaceFieldCandidate<K extends ClinicalField>(
   });
 }
 
-/** Only the approved clinical keys are applied; extra runtime identity keys are ignored. */
-export function applyParseResult(state: EngineState, result: ParseResult): EngineState {
+function applyFullCandidates(state: EngineState, result: ParseResult): EngineState {
   let next = state;
   for (const field of CLINICAL_FIELDS) {
     const current = next.visit[field];
@@ -210,11 +301,138 @@ export function applyParseResult(state: EngineState, result: ParseResult): Engin
   return updateNotes(next, result.notes, result.transcript);
 }
 
-export function applyTargetedParseResult<K extends ClinicalField>(state: EngineState, result: TargetedParseResult<K>): EngineState {
-  const next = replaceFieldCandidate(state, result.field, result.candidate);
+/**
+ * Starts a full parse request. A newer request in the same session supersedes any older one.
+ * Request IDs are deterministic, so callers MUST give every engine a fresh, unique session ID
+ * (Phase 3: one UUID per capture session); reusing a session ID on a re-created engine for the
+ * same draft would let an old in-flight result match.
+ */
+export function beginParseRequest(state: EngineState): { state: EngineState; origin: ParseOrigin } {
+  const sequence = state.requestSequence + 1;
+  const origin: ParseOrigin = Object.freeze({
+    draftId: state.visit.id,
+    beneficiaryId: state.visit.beneficiaryId,
+    sessionId: state.sessionId,
+    requestId: `${state.sessionId}:parse:${sequence}`,
+  });
+  return {
+    state: freezeClone({ ...state, requestSequence: sequence, activeParseRequest: { kind: 'full', origin } }),
+    origin,
+  };
+}
+
+/** Starts a targeted correction bound to one field and that field's current version. */
+export function beginTargetedParseRequest<K extends ClinicalField>(
+  state: EngineState,
+  field: K,
+): { state: EngineState; origin: TargetedParseOrigin<K> } {
+  const sequence = state.requestSequence + 1;
+  const origin: TargetedParseOrigin<K> = Object.freeze({
+    draftId: state.visit.id,
+    beneficiaryId: state.visit.beneficiaryId,
+    sessionId: state.sessionId,
+    requestId: `${state.sessionId}:parse:${sequence}`,
+    field,
+    fieldVersion: state.visit[field].version,
+  });
+  return {
+    state: freezeClone({ ...state, requestSequence: sequence, activeParseRequest: { kind: 'targeted', origin } }),
+    origin,
+  };
+}
+
+/** Cancels the active request so any result still in flight is rejected. */
+export function cancelParseRequest(state: EngineState): EngineState {
+  if (state.activeParseRequest === null) return state;
+  return freezeClone({ ...state, activeParseRequest: null });
+}
+
+/** Returns the rejection code, or null when the origin is bound to the active request of this kind. */
+function bindingRejection(state: EngineState, origin: ParseOrigin | undefined, kind: ActiveParseRequest['kind']): ParseRejectionCode | null {
+  if (!origin || typeof origin !== 'object') return 'ORIGIN_MISSING';
+  if (!currentContextMatches(state) || !validWorkingVisit(state.visit)) return 'INVALID_ENGINE_STATE';
+  if (origin.draftId !== state.visit.id || origin.draftId !== state.identity.id) return 'DRAFT_MISMATCH';
+  if (origin.beneficiaryId !== state.visit.beneficiaryId) return 'BENEFICIARY_MISMATCH';
+  if (origin.sessionId !== state.sessionId) return 'SESSION_MISMATCH';
+  const active = state.activeParseRequest;
+  if (!active) return 'NO_ACTIVE_REQUEST';
+  if (origin.requestId !== active.origin.requestId) return 'REQUEST_SUPERSEDED';
+  const originKind = (origin as Partial<TargetedParseOrigin>).field === undefined ? 'full' : 'targeted';
+  if (active.kind !== kind || originKind !== kind) return 'REQUEST_KIND_MISMATCH';
+  return null;
+}
+
+/** Applies a full parse result only when it is bound to the exact active request; otherwise returns the same state. */
+export function tryApplyParseResult(state: EngineState, result: ParseResult): ParseApplyOutcome {
+  const rejection = bindingRejection(state, result.origin, 'full');
+  if (rejection) return { state, outcome: 'rejected', reason: rejection };
+  return {
+    state: freezeClone({ ...applyFullCandidates(state, result), activeParseRequest: null }),
+    outcome: 'applied',
+  };
+}
+
+/** Applies a targeted correction only when bound to the active request, field and current field version. */
+export function tryApplyTargetedParseResult<K extends ClinicalField>(
+  state: EngineState,
+  result: TargetedParseResult<K>,
+): ParseApplyOutcome {
+  const origin = result.origin;
+  const rejection = bindingRejection(state, origin, 'targeted');
+  if (rejection) return { state, outcome: 'rejected', reason: rejection };
+  const active = state.activeParseRequest;
+  if (!origin || !active || active.kind !== 'targeted') return { state, outcome: 'rejected', reason: 'REQUEST_KIND_MISMATCH' };
+  const field = result.field;
+  if (!CLINICAL_FIELDS.includes(field) || origin.field !== field || active.origin.field !== field) {
+    return { state, outcome: 'rejected', reason: 'TARGET_FIELD_MISMATCH' };
+  }
+  if (origin.fieldVersion !== active.origin.fieldVersion || origin.fieldVersion !== state.visit[field].version) {
+    return { state, outcome: 'rejected', reason: 'TARGET_VERSION_STALE' };
+  }
+  const next = replaceFieldCandidate(state, field, mergeOptionalTargetCandidate(state, field, result.candidate));
   const notes = [next.visit.notes, result.notes].filter(Boolean).join('\n');
   const transcript = [next.visit.transcript, result.transcript].filter(Boolean).join('\n');
-  return updateNotes(next, notes, transcript);
+  return {
+    state: freezeClone({ ...updateNotes(next, notes, transcript), activeParseRequest: null }),
+    outcome: 'applied',
+  };
+}
+
+/**
+ * A targeted answer for an optional field adds to earlier findings instead of replacing them (S06).
+ * Only when both the current field and the answer carry findings; otherwise the answer is unchanged.
+ * A contradiction on one concept merges to 'ambiguous' through mergeFindings.
+ */
+function mergeOptionalTargetCandidate<K extends ClinicalField>(
+  state: EngineState,
+  field: K,
+  candidate: Field<ClinicalValues[K]>,
+): Field<ClinicalValues[K]> {
+  if (!isOptionalField(field)) return candidate;
+  const current = state.visit[field];
+  if (!current.findings?.length || !candidate.findings?.length) return candidate;
+  const findings = mergeFindings([...current.findings, ...candidate.findings]);
+  const summary = summarizeFindings(findings);
+  return {
+    value: summary.value as Field<ClinicalValues[K]>['value'],
+    state: summary.state,
+    source: candidate.source,
+    evidence: [...new Set([...current.evidence, ...candidate.evidence])],
+    findings,
+    version: candidate.version,
+    confirmedVersion: null,
+    confirmedAt: null,
+  };
+}
+
+/** Compatibility wrapper: an unbound or stale result is a no-op, never a mutation. */
+export function applyParseResult(state: EngineState, result: ParseResult): EngineState {
+  return tryApplyParseResult(state, result).state;
+}
+
+/** Compatibility wrapper: an unbound or stale correction is a no-op, never a mutation. */
+export function applyTargetedParseResult<K extends ClinicalField>(state: EngineState, result: TargetedParseResult<K>): EngineState {
+  return tryApplyTargetedParseResult(state, result).state;
 }
 
 export function updateNotes(state: EngineState, notes: string, transcript = state.visit.transcript): EngineState {
@@ -329,6 +547,7 @@ export function isFinalReviewEligible(state: EngineState): boolean {
     && REQUIRED_FIELD_ORDER.every((field) => isCurrentFieldConfirmed(state, field))
     && OPTIONAL_FIELDS.every((field) => {
       const value = state.visit[field];
+      if (optionalFindingsIssue(field, value) !== null) return false;
       if (value.state === 'missing' && value.value === null) return true;
       if (!validMetadata(value) || !validateClinicalField(field, value.value, state.visit.visitDate).valid) return false;
       return value.state === 'needs_confirmation' || value.state === 'confirmed'
@@ -351,7 +570,8 @@ export function acknowledgeFinalReview(state: EngineState, input: FinalReviewInp
     for (const field of OPTIONAL_FIELDS) {
       const value = visit[field];
       if (value.state === 'needs_confirmation' && validMetadata(value)
-        && validateClinicalField(field, value.value, visit.visitDate).valid) {
+        && validateClinicalField(field, value.value, visit.visitDate).valid && optionalFindingsIssue(field, value) === null
+        && (value.findings === undefined || summarizeFindings(value.findings).state === 'needs_confirmation')) {
         visit = { ...visit, [field]: { ...value, state: 'confirmed', confirmedVersion: value.version, confirmedAt: acknowledgedAt } };
       }
     }
@@ -387,6 +607,15 @@ export function getSaveEligibility(state: EngineState): SaveEligibility {
   }
   for (const field of OPTIONAL_FIELDS) {
     const value = state.visit[field];
+    const issue = optionalFindingsIssue(field, value);
+    if (issue === 'INVALID') {
+      reasons.push({ code: 'OPTIONAL_FIELD_INVALID', field, message: 'Optional facts must be supported values with original evidence.' });
+      continue;
+    }
+    if (issue === 'AMBIGUOUS') {
+      reasons.push({ code: 'OPTIONAL_FIELD_UNRESOLVED', field, message: 'Clarify ambiguous optional facts; acknowledgment cannot choose a value.' });
+      continue;
+    }
     if (value.state === 'missing' && value.value === null) continue;
     if (value.state === 'ambiguous') reasons.push({ code: 'OPTIONAL_FIELD_UNRESOLVED', field, message: 'Clarify ambiguous optional facts; acknowledgment cannot choose a value.' });
     else if ((value.state !== 'confirmed' && value.state !== 'needs_confirmation') || !validMetadata(value)
@@ -412,6 +641,87 @@ export function getSaveEligibility(state: EngineState): SaveEligibility {
     reasons.push({ code: 'FINAL_ACK_STALE', message: 'The final acknowledgment belongs to a different or changed record.' });
   }
   return { eligible: reasons.length === 0, reasons };
+}
+
+/** Every ambiguous optional finding that Phase 3 must clarify or acknowledge as unknown. */
+export function getOptionalClarifications(state: EngineState): OptionalClarification[] {
+  return OPTIONAL_FIELDS.flatMap((field) => {
+    const findings = state.visit[field].findings;
+    if (!Array.isArray(findings)) return [];
+    return findings
+      .filter(({ status }) => status === 'ambiguous')
+      .map(({ concept, context, evidence }) => ({ field, concept, context, evidence: [...evidence] }));
+  });
+}
+
+/**
+ * Resolves one ambiguous optional finding. Any rejection returns the identical state object.
+ * An accepted resolution is a new field version, so it clears the final acknowledgment.
+ */
+export function resolveOptionalFinding(state: EngineState, request: OptionalFindingResolutionRequest): OptionalFindingResolutionOutcome {
+  const rejected = (reason: string): OptionalFindingResolutionOutcome => ({ state, outcome: 'rejected', reason });
+  if (!currentContextMatches(state) || !validWorkingVisit(state.visit)) return rejected('INVALID_ENGINE_STATE');
+  if (request.draftId !== state.visit.id || request.beneficiaryId !== state.visit.beneficiaryId
+    || request.sessionId !== state.sessionId) return rejected('CONTEXT_MISMATCH');
+  if (!isOptionalField(request.field)) return rejected('FIELD_NOT_OPTIONAL');
+  const field = state.visit[request.field];
+  if (request.fieldVersion !== field.version) return rejected('VERSION_STALE');
+  if (!Array.isArray(field.findings) || optionalFindingsInvalid(request.field, field)) return rejected('FINDINGS_INVALID');
+  const index = field.findings.findIndex(({ concept }) => concept === request.concept);
+  if (index < 0) return rejected('NO_FINDING');
+  if (field.findings[index]!.status !== 'ambiguous') return rejected('FINDING_NOT_AMBIGUOUS');
+  if (typeof request.evidence !== 'string' || request.evidence.trim().length === 0) return rejected('EVIDENCE_REQUIRED');
+  if (request.resolution !== 'present' && request.resolution !== 'absent' && request.resolution !== 'unresolved') {
+    return rejected('RESOLUTION_INVALID');
+  }
+  if (!SOURCES.includes(request.source)) return rejected('SOURCE_INVALID');
+  if (request.resolution === 'present' && request.concept === GENERAL_ABSENCE_SENTINEL[request.field]) {
+    return rejected('RESOLUTION_INVALID');
+  }
+
+  const original = field.findings[index]!;
+  const resolved: ReportedFinding = request.resolution === 'unresolved'
+    ? { concept: original.concept, status: 'unresolved', context: 'acknowledged_unknown', evidence: [...new Set([...original.evidence, request.evidence])] }
+    : { concept: original.concept, status: request.resolution, context: 'clarified', evidence: [...new Set([...original.evidence, request.evidence])] };
+  const findings = field.findings.map((item, position) => (position === index ? resolved : item));
+  const summary = summarizeFindings(findings);
+  if (!validateOptionalFindings(request.field, summary.value, findings).valid) return rejected('FINDINGS_INVALID');
+  return {
+    state: replaceFieldCandidate(state, request.field, {
+      value: summary.value,
+      state: summary.state,
+      source: request.source,
+      evidence: [...new Set([...field.evidence, request.evidence])],
+      findings,
+      version: field.version,
+      confirmedVersion: null,
+      confirmedAt: null,
+    }),
+    outcome: 'applied',
+  };
+}
+
+/** Partitions unresolved required fields and lists optional findings, so Phase 3 can tell them apart. */
+export function getRecordStatusSummary(state: EngineState): RecordStatusSummary {
+  const summary: RecordStatusSummary = {
+    missingRequired: [], invalidRequired: [], ambiguousRequired: [], unconfirmedRequired: [],
+    invalidOptional: [], confirmedOptional: [], optionalClarifications: getOptionalClarifications(state),
+  };
+  for (const field of REQUIRED_FIELD_ORDER) {
+    const value = state.visit[field];
+    if (value.state === 'ambiguous') summary.ambiguousRequired.push(field);
+    else if (value.state === 'invalid') summary.invalidRequired.push(field);
+    else if (value.value === null || value.state === 'missing') summary.missingRequired.push(field);
+    else if (!validMetadata(value) || !validateClinicalField(field, value.value, state.visit.visitDate).valid) summary.invalidRequired.push(field);
+    else if (!isCurrentFieldConfirmed(state, field)) summary.unconfirmedRequired.push(field);
+  }
+  for (const field of OPTIONAL_FIELDS) {
+    const value = state.visit[field];
+    const issue = optionalFindingsIssue(field, value);
+    if (value.state === 'invalid' || issue === 'INVALID') summary.invalidOptional.push(field);
+    else if (value.state === 'confirmed' && issue === null) summary.confirmedOptional.push({ field, findings: [...(value.findings ?? [])] });
+  }
+  return summary;
 }
 
 export function validateForFinalization(state: EngineState):

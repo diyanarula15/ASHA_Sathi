@@ -1,4 +1,7 @@
-import type { CandidateFields, ClinicalField, ClinicalValues, ParseContext, ParseResult, TargetedParseResult } from '../engineContracts';
+import type {
+  CandidateFields, ClinicalField, ClinicalValues, ParseContext, ParseOrigin, ParseResult,
+  TargetedParseOrigin, TargetedParseResult,
+} from '../engineContracts';
 import { isISODate } from '../date';
 import { normalizeTranscript } from '../language/normalize';
 import { parseBP, parsePregnancy } from './clinical';
@@ -41,14 +44,41 @@ function parse(transcript: string, context: ParseContext, target?: ClinicalField
   };
 }
 
+/** Echoes only a full-request origin, as a frozen copy. Never invents one; targeted origins are dropped. */
+function copyFullOrigin(origin: ParseContext['origin']): ParseOrigin | undefined {
+  if (!origin || 'field' in origin) return undefined;
+  return Object.freeze({
+    draftId: origin.draftId,
+    beneficiaryId: origin.beneficiaryId,
+    sessionId: origin.sessionId,
+    requestId: origin.requestId,
+  });
+}
+
+/** Echoes a targeted origin only when it names the requested field; otherwise undefined so apply rejects. */
+function copyTargetedOrigin<K extends ClinicalField>(field: K, origin: ParseContext['origin']): TargetedParseOrigin<K> | undefined {
+  if (!origin || !('field' in origin) || origin.field !== field) return undefined;
+  return Object.freeze({
+    draftId: origin.draftId,
+    beneficiaryId: origin.beneficiaryId,
+    sessionId: origin.sessionId,
+    requestId: origin.requestId,
+    field,
+    fieldVersion: origin.fieldVersion,
+  });
+}
+
 /** Accept finalized browser text or explicit sample/typed submissions, never audio. */
 export function parseVisit(transcript: string, context: ParseContext): ParseResult {
-  return parse(transcript, context);
+  const result = parse(transcript, context);
+  const origin = copyFullOrigin(context.origin);
+  return origin ? { ...result, origin } : result;
 }
 
 /** Only the requested clinical field is returned; unrelated text remains in notes. */
 export function parseTargetedField<K extends ClinicalField>(field: K, transcript: string, context: ParseContext): TargetedParseResult<K> {
   const result = parse(transcript, context, field);
+  const origin = copyTargetedOrigin(field, context.origin);
   return {
     field,
     candidate: result.fields[field],
@@ -57,5 +87,6 @@ export function parseTargetedField<K extends ClinicalField>(field: K, transcript
     evidenceSpans: result.evidenceSpans,
     ambiguities: result.ambiguities,
     notes: result.notes,
+    ...(origin ? { origin } : {}),
   };
 }
