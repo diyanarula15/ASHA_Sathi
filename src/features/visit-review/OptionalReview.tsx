@@ -168,7 +168,9 @@ function NotesEditor({ notes, context, controller, editable }: {
   return (
     <div className="review-notes">
       <label htmlFor="visit-notes">{reviewCopy.notesLabel}</label>
-      <textarea id="visit-notes" value={text} disabled={!editable} onChange={(event) => setText(event.target.value)} />
+      {/* Blur fires before any Continue/back tap, so an edited note is never silently dropped. */}
+      <textarea id="visit-notes" value={text} disabled={!editable} onChange={(event) => setText(event.target.value)}
+        onBlur={() => { if (editable && text !== notes) controller.editNotes(text, context); }} />
       <PrimaryButton variant="secondary" disabled={!editable || text === notes}
         onClick={() => { controller.editNotes(text, context); }}>
         {reviewCopy.notesUpdate}

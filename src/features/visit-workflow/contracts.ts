@@ -96,7 +96,8 @@ export interface VisitController {
   confirm(event: ConfirmationEvent): boolean;
   editField(field: ClinicalField, context: VisitSessionContext): boolean;
   useManualControl(context: VisitSessionContext): boolean;
-  submitCorrection(text: string, source: 'typed' | 'keypad', origin: TargetedParseOrigin): Promise<void>;
+  /** 'browser' (a finalized spoken answer) requires granted recording consent, like submitTranscript. */
+  submitCorrection(text: string, source: 'typed' | 'keypad' | 'browser', origin: TargetedParseOrigin): Promise<void>;
   /** Direct future-form boundary, still validated/versioned by the authoritative domain. */
   editCandidate<K extends ClinicalField>(field: K, candidate: Field<ClinicalValues[K]>, context: VisitSessionContext): boolean;
   /** Leaves an optional-field correction without changing its value, findings or version. */

@@ -62,7 +62,8 @@ test('FND-08/11/18/21: patient selection and consent never request the microphon
   await expect(draft).toHaveAttribute('data-beneficiary-id', 'P01');
   await expect(draft).toHaveAttribute('data-visit-id', /\S+/);
   await expect(draft).toContainText('रमेश');
-  await expect(page.getByRole('button', { name: /बोलना शुरू करें/ })).toBeDisabled();
+  // Phase 4: the mic may now be offered, but consent alone must never start recognition or the microphone.
+  await expect(page.getByRole('button', { name: /बोलना शुरू करें/ })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, '__foundationMicAttempts'))).toEqual({ recognition: 0, microphone: 0 });
   await page.screenshot({ path: 'qa/screenshots/capture-foundation.png', fullPage: true });
 });

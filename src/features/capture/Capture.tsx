@@ -5,12 +5,15 @@ import { StatusLabel } from '../../components/StatusLabel';
 import { PRIMARY_TRANSCRIPT } from '../../fixtures/transcripts';
 import { hi } from '../../i18n';
 import { captureCopy, inputModeLabels } from '../../i18n/capture';
+import { voiceCopy } from '../../i18n/voice';
+import { MicControl } from '../voice/MicControl';
+import type { VoiceCapture } from '../voice/contracts';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import '../../styles/capture.css';
 
-type CaptureProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController };
+type CaptureProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController; voice?: VoiceCapture };
 
-export function Capture({ snapshot, controller }: CaptureProps) {
+export function Capture({ snapshot, controller, voice }: CaptureProps) {
   const transcriptRef = useRef<HTMLTextAreaElement>(null);
   const context = snapshot.context;
   if (!context) return null;
@@ -22,19 +25,29 @@ export function Capture({ snapshot, controller }: CaptureProps) {
       <h1 tabIndex={-1}>{captureCopy.captureHeading}</h1>
       <p className="capture-prompt">{captureCopy.capturePrompt}</p>
 
-      <div className="microphone-foundation">
-        <button
-          type="button"
-          className="mic-button"
-          disabled
-          aria-label={captureCopy.microphone}
-          aria-describedby="capture-mic-unavailable"
-        >
-          <Icon name="mic" size={40} />
-        </button>
-        <p id="capture-mic-unavailable">{captureCopy.liveUnavailable}</p>
-        <p className="small muted">{captureCopy.availableInputs}</p>
-      </div>
+      {voice ? (
+        <MicControl
+          voice={voice}
+          context={{ kind: 'visit_summary' }}
+          label={voiceCopy.labels.start}
+          disabled={processing}
+          onRecovered={(text) => { controller.setTranscriptInput(text, context); }}
+        />
+      ) : (
+        <div className="microphone-foundation">
+          <button
+            type="button"
+            className="mic-button"
+            disabled
+            aria-label={captureCopy.microphone}
+            aria-describedby="capture-mic-unavailable"
+          >
+            <Icon name="mic" size={40} />
+          </button>
+          <p id="capture-mic-unavailable">{captureCopy.liveUnavailable}</p>
+          <p className="small muted">{captureCopy.availableInputs}</p>
+        </div>
+      )}
 
       <p className="capture-input-mode" role="status">
         <span>{captureCopy.inputMode}: </span>

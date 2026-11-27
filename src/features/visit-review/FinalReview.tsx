@@ -27,6 +27,8 @@ const ACK_REASON_CODE: Record<keyof FinalReviewInput, SaveRejectionCode> = {
   notes: 'NOTES_ACK_REQUIRED',
 };
 const ACK_CODES = new Set<SaveRejectionCode>(Object.values(ACK_REASON_CODE));
+// The explicit final acknowledgement itself resolves these, so they must not disable its button.
+const RESOLVED_BY_ACK = new Set<SaveRejectionCode>([...ACK_CODES, 'OPTIONAL_FIELD_UNCONFIRMED', 'FINAL_ACK_STALE']);
 
 /** Shows the final record; checkbox state is sent with the explicit final tap, and save rules stay in the domain. */
 export function FinalReview({ snapshot, controller }: FinalReviewProps) {
@@ -125,7 +127,7 @@ export function FinalReview({ snapshot, controller }: FinalReviewProps) {
 
       <div className="button-stack">
         <PrimaryButton
-          disabled={finalizing || !allTicked}
+          disabled={finalizing || !allTicked || eligibility.reasons.some((reason) => !RESOLVED_BY_ACK.has(reason.code))}
           aria-describedby={remaining.length > 0 ? 'final-blockers' : undefined}
           onClick={() => { void finalize(); }}
         >

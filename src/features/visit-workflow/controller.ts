@@ -156,7 +156,9 @@ export function createVisitController(dependencies: VisitControllerDependencies 
     async submitTranscript(text, source, context) {
       if (!matches(context) || !snapshot.engine
         || !['ready', 'processing', 'extracted', 'error'].includes(snapshot.phase)
-        || !['typed', 'sample', 'browser'].includes(source)) return;
+        || !['typed', 'sample', 'browser'].includes(source)
+        // Live recognition text is accepted only with explicit recording consent.
+        || (source === 'browser' && snapshot.consent !== 'granted')) return;
       const ticket = ++generation;
       cancelSpeech();
       const clean = clearInteraction(snapshot.engine);
@@ -251,7 +253,8 @@ export function createVisitController(dependencies: VisitControllerDependencies 
     },
     async submitCorrection(text, source, origin) {
       if (!snapshot.engine || !snapshot.context || !CORRECTION_PHASES.includes(snapshot.phase)
-        || !['typed', 'keypad'].includes(source)) return;
+        || !['typed', 'keypad', 'browser'].includes(source)
+        || (source === 'browser' && snapshot.consent !== 'granted')) return;
       const active = snapshot.engine.activeParseRequest;
       if (!active || active.kind !== 'targeted' || snapshot.editingField !== origin.field
         || active.origin.requestId !== origin.requestId || active.origin.fieldVersion !== origin.fieldVersion

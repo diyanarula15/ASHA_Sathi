@@ -30,7 +30,8 @@ describe('Phase 1 shell and patient context', () => {
     await user.click(screen.getByRole('button', { name: 'अनुमति दें' }));
     expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P05');
     expect(screen.getByTestId('working-draft')).toHaveTextContent('महेश');
-    expect(screen.getByRole('button', { name: /बोलना शुरू करें/ })).toBeDisabled();
+    // Phase 4: with a recognition API present the mic is offered, but nothing records until it is tapped.
+    expect(screen.getByRole('button', { name: /बोलना शुरू करें/ })).toBeEnabled();
     expect(constructor).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });

@@ -32,3 +32,64 @@ export interface SpeechSynthesisProvider {
   }): Promise<void>
   cancel(): void
 }
+
+/* ---------- Phase 4: live browser recognition (lead-owned contract) ---------- */
+
+/** Central bounds for one LOGICAL recording session (not per browser run). TRD §5. */
+export const RECOGNITION_LIMITS = Object.freeze({
+  maxSessionMs: 60_000,
+  /** Silence heuristic: time since the last result or speech event, not audio-level VAD. */
+  silenceMs: 3_000,
+  noSpeechMs: 8_000,
+  maxRestarts: 10,
+  /** A browser run that ends within this time of starting, with no result, is an immediate failure. */
+  immediateFailureMs: 1_000,
+  maxConsecutiveImmediateFailures: 2,
+  /** After a graceful stop, final results are accepted for this long. */
+  stopGraceMs: 1_500,
+})
+
+export type RecordingStatus =
+  | 'idle' | 'connecting' | 'listening' | 'stopping' | 'completed' | 'error' | 'cancelled'
+
+export type RecognitionErrorCode =
+  | 'not-allowed' | 'audio-capture' | 'no-speech' | 'network' | 'language-not-supported'
+  | 'service-not-allowed' | 'aborted' | 'unsupported' | 'offline' | 'restart-limit'
+  | 'start-failed' | 'unknown'
+
+export type RecordingEndReason =
+  | 'stopped' | 'silence' | 'max-duration' | 'no-speech' | 'error' | 'cancelled'
+
+/** One immutable view of the logical session, emitted on every change. */
+export type RecordingSnapshot = Readonly<{
+  recordingId: string
+  status: RecordingStatus
+  /** Final segments of every browser run, in order, each appended once. */
+  finalText: string
+  /** Current provisional text of the active run only. Never parsed automatically. */
+  interimText: string
+  /** null = the browser has not reported any sound/speech event in this session. */
+  soundDetected: boolean | null
+  elapsedMs: number
+  runCount: number
+  endReason: RecordingEndReason | null
+  error: Readonly<{ code: RecognitionErrorCode; recoverable: boolean }> | null
+}>
+
+/**
+ * Framework-free adapter over window.SpeechRecognition / webkitSpeechRecognition
+ * (lang hi-IN, interimResults true, continuous false, maxAlternatives 1) with
+ * controlled restarts. After cancel() no further onUpdate call is ever made.
+ */
+export interface LiveRecognizer {
+  /** Never throws; failures arrive as an 'error' snapshot. Starting while active is a no-op returning false. */
+  start(
+    options: { recordingId: string; isOnline: () => boolean },
+    onUpdate: (snapshot: RecordingSnapshot) => void,
+  ): boolean
+  /** Graceful: accept final results for RECOGNITION_LIMITS.stopGraceMs, then 'completed'. */
+  stop(): void
+  /** Immediate: abort, clear timers, ignore every later browser callback. */
+  cancel(): void
+  isActive(): boolean
+}

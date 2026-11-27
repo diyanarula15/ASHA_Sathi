@@ -1,0 +1,531 @@
+import { RECOGNITION_LIMITS } from './contracts';
+import type {
+  LiveRecognizer, RecognitionErrorCode, RecordingEndReason, RecordingSnapshot, RecordingStatus,
+} from './contracts';
+
+/* ---------- Browser surface (structural subset of the Web Speech API) ---------- */
+
+export interface BrowserRecognitionAlternativeLike {
+  readonly transcript: string;
+}
+
+export type BrowserRecognitionResultLike = ArrayLike<BrowserRecognitionAlternativeLike> & {
+  readonly isFinal: boolean;
+};
+
+export interface BrowserRecognitionEventLike {
+  readonly resultIndex: number;
+  readonly results: ArrayLike<BrowserRecognitionResultLike>;
+}
+
+export interface BrowserRecognitionErrorEventLike {
+  readonly error: string;
+}
+
+export interface BrowserRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onaudiostart: (() => void) | null;
+  onsoundstart: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
+  onsoundend: (() => void) | null;
+  onaudioend: (() => void) | null;
+  onnomatch: (() => void) | null;
+  onresult: ((event: BrowserRecognitionEventLike) => void) | null;
+  onerror: ((event: BrowserRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+export type BrowserRecognitionConstructor = new () => BrowserRecognitionLike;
+
+export interface BrowserRecognizerDeps {
+  Recognition?: BrowserRecognitionConstructor;
+  now?: () => number;
+}
+
+/* ---------- Internal state ---------- */
+
+type TimerKey = 'max' | 'noSpeech' | 'silence' | 'restart' | 'grace';
+const ALL_TIMERS: readonly TimerKey[] = ['max', 'noSpeech', 'silence', 'restart', 'grace'];
+const RUN_TIMER_KEYS: readonly TimerKey[] = ['max', 'noSpeech', 'silence', 'restart'];
+
+/** Errors after which the browser will not succeed on a retry. */
+const FATAL_CODES = new Set<string>([
+  'not-allowed', 'audio-capture', 'service-not-allowed', 'language-not-supported',
+]);
+const KNOWN_BROWSER_CODES = new Set<string>([...FATAL_CODES, 'network', 'aborted']);
+
+interface RunState {
+  readonly id: number;
+  readonly recognition: BrowserRecognitionLike;
+  readonly startedAt: number;
+  hadResult: boolean;
+  noSpeech: boolean;
+  ended: boolean;
+}
+
+interface Session {
+  readonly recordingId: string;
+  readonly isOnline: () => boolean;
+  readonly onUpdate: (snapshot: RecordingSnapshot) => void;
+  readonly ctor: BrowserRecognitionConstructor | null;
+  readonly startedAt: number;
+  status: RecordingStatus;
+  segments: string[];
+  seen: Set<string>;
+  interimText: string;
+  /** Last non-empty interim not yet superseded by a final result; shown in terminal snapshots only. */
+  pendingInterim: string;
+  soundDetected: boolean | null;
+  endReason: RecordingEndReason | null;
+  error: { code: RecognitionErrorCode; recoverable: boolean } | null;
+  runCount: number;
+  run: RunState | null;
+  restarts: number;
+  immediateFailures: number;
+  browserNoSpeechEnds: number;
+  speechKnown: boolean;
+  speechActive: boolean;
+  timers: Partial<Record<TimerKey, ReturnType<typeof setTimeout>>>;
+  tick: ReturnType<typeof setInterval> | null;
+}
+
+function defaultRecognition(): BrowserRecognitionConstructor | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const scope = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+  const candidate = typeof scope.SpeechRecognition === 'function'
+    ? scope.SpeechRecognition
+    : scope.webkitSpeechRecognition;
+  return typeof candidate === 'function' ? candidate as BrowserRecognitionConstructor : undefined;
+}
+
+/**
+ * One logical recording session over several short browser recognition runs.
+ * Transcript text is held only in memory and never logged.
+ */
+export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveRecognizer {
+  const now = deps.now ?? (() => Date.now());
+  const limits = RECOGNITION_LIMITS;
+  let active: Session | null = null;
+
+  function snapshotOf(s: Session): RecordingSnapshot {
+    return {
+      recordingId: s.recordingId,
+      status: s.status,
+      finalText: s.segments.join(' '),
+      interimText: s.interimText,
+      soundDetected: s.soundDetected,
+      elapsedMs: Math.max(0, now() - s.startedAt),
+      runCount: s.runCount,
+      endReason: s.endReason,
+      error: s.error,
+    };
+  }
+
+  function emit(s: Session): void {
+    s.onUpdate(snapshotOf(s));
+  }
+
+  function online(s: Session): boolean {
+    try {
+      return Boolean(s.isOnline());
+    } catch {
+      return false;
+    }
+  }
+
+  function clearTimers(s: Session, keys: readonly TimerKey[]): void {
+    for (const key of keys) {
+      const handle = s.timers[key];
+      if (handle !== undefined) clearTimeout(handle);
+      delete s.timers[key];
+    }
+  }
+
+  function detachRun(run: RunState): void {
+    run.ended = true;
+    const rec = run.recognition;
+    rec.onstart = null;
+    rec.onaudiostart = null;
+    rec.onsoundstart = null;
+    rec.onspeechstart = null;
+    rec.onspeechend = null;
+    rec.onsoundend = null;
+    rec.onaudioend = null;
+    rec.onnomatch = null;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+  }
+
+  /** Releases timers, the sampling interval and the current browser run. */
+  function teardown(s: Session): void {
+    clearTimers(s, ALL_TIMERS);
+    if (s.tick !== null) {
+      clearInterval(s.tick);
+      s.tick = null;
+    }
+    const run = s.run;
+    s.run = null;
+    if (run) {
+      detachRun(run);
+      try {
+        run.recognition.abort();
+      } catch {
+        /* the browser run has already ended */
+      }
+    }
+  }
+
+  function finish(
+    s: Session,
+    status: 'completed' | 'error',
+    endReason: RecordingEndReason | null,
+    error: Session['error'],
+  ): void {
+    if (active !== s) return;
+    active = null;
+    teardown(s);
+    s.status = status;
+    s.endReason = endReason;
+    s.error = error;
+    // Terminal snapshots keep the unfinalized interim for editing; it never reaches finalText.
+    s.interimText = s.pendingInterim;
+    s.soundDetected = null;
+    s.speechActive = false;
+    emit(s);
+  }
+
+  function fail(
+    s: Session,
+    code: RecognitionErrorCode,
+    recoverable: boolean,
+    endReason: RecordingEndReason = 'error',
+  ): void {
+    finish(s, 'error', endReason, { code, recoverable });
+  }
+
+  /** Each browser callback must belong to the current run of a session that is still active. */
+  function isCurrentRun(s: Session, run: RunState): boolean {
+    return active === s && s.run === run && !run.ended;
+  }
+
+  function acceptRunEvent(s: Session, run: RunState): boolean {
+    if (!isCurrentRun(s, run)) return false;
+    if (!online(s)) {
+      fail(s, 'offline', true);
+      return false;
+    }
+    return true;
+  }
+
+  function markSpeech(s: Session): void {
+    s.speechKnown = true;
+    clearTimers(s, ['noSpeech']);
+  }
+
+  /** Silence is measured from the last result or speech event, never while speech is active. */
+  function armSilence(s: Session): void {
+    clearTimers(s, ['silence']);
+    if (!s.speechKnown || s.speechActive || s.status === 'stopping') return;
+    s.timers.silence = setTimeout(() => {
+      delete s.timers.silence;
+      if (!s.speechActive) requestStop(s, 'silence');
+    }, limits.silenceMs);
+  }
+
+  /** Graceful stop: no restart, accept final results for stopGraceMs, then complete. */
+  function requestStop(s: Session, reason: RecordingEndReason): void {
+    if (active !== s || s.status === 'stopping') return;
+    s.status = 'stopping';
+    s.endReason = reason;
+    clearTimers(s, RUN_TIMER_KEYS);
+    if (!s.run) {
+      finish(s, 'completed', reason, null);
+      return;
+    }
+    s.timers.grace = setTimeout(() => finish(s, 'completed', s.endReason, null), limits.stopGraceMs);
+    emit(s);
+    const run = s.run;
+    if (active !== s || !run) return;
+    try {
+      run.recognition.stop();
+    } catch {
+      /* the grace timer still completes the session */
+    }
+  }
+
+  function bindHandlers(s: Session, run: RunState): void {
+    const rec = run.recognition;
+    const live = (): boolean => acceptRunEvent(s, run);
+
+    const onStarted = (): void => {
+      if (!live() || s.status !== 'connecting') return;
+      s.status = 'listening';
+      emit(s);
+    };
+    rec.onstart = onStarted;
+    rec.onaudiostart = onStarted;
+
+    rec.onsoundstart = (): void => {
+      if (!live()) return;
+      s.soundDetected = true;
+      emit(s);
+    };
+    rec.onspeechstart = (): void => {
+      if (!live()) return;
+      s.browserNoSpeechEnds = 0;
+      markSpeech(s);
+      s.speechActive = true;
+      clearTimers(s, ['silence']);
+      s.soundDetected = true;
+      emit(s);
+    };
+    rec.onspeechend = (): void => {
+      if (!live()) return;
+      markSpeech(s);
+      s.speechActive = false;
+      s.soundDetected = false;
+      armSilence(s);
+      emit(s);
+    };
+    rec.onsoundend = (): void => {
+      if (!live()) return;
+      s.soundDetected = false;
+      emit(s);
+    };
+    rec.onaudioend = (): void => {
+      live();
+    };
+    rec.onnomatch = (): void => {
+      live();
+    };
+
+    rec.onresult = (event): void => {
+      // Record text before the connectivity check: a final delivered as the link drops is kept for recovery.
+      if (!isCurrentRun(s, run)) return;
+      run.hadResult = true;
+      s.browserNoSpeechEnds = 0;
+      markSpeech(s);
+      const interim: string[] = [];
+      let appendedFinal = false;
+      const results = event.results;
+      for (let index = 0; index < results.length; index += 1) {
+        const result = results[index];
+        if (!result) continue;
+        const text = (result[0]?.transcript ?? '').trim();
+        if (result.isFinal) {
+          // Keyed by run and result index, never by text: users may repeat words on purpose.
+          const key = `${run.id}:${index}`;
+          if (!s.seen.has(key)) {
+            s.seen.add(key);
+            if (text) {
+              s.segments.push(text);
+              appendedFinal = true;
+            }
+          }
+        } else if (text) {
+          interim.push(text);
+        }
+      }
+      // An empty final alone must not wipe the current interim text.
+      if (appendedFinal || interim.length > 0) s.interimText = interim.join(' ');
+      if (appendedFinal) s.pendingInterim = '';
+      if (s.interimText) s.pendingInterim = s.interimText;
+      if (!online(s)) {
+        fail(s, 'offline', true);
+        return;
+      }
+      armSilence(s);
+      emit(s);
+    };
+
+    rec.onerror = (event): void => {
+      if (!live()) return;
+      const raw = event.error;
+      if (raw === 'no-speech') {
+        // Browser no-speech is a run end (one retry allowed, see onend) unless the logical timeout has elapsed.
+        run.noSpeech = true;
+        if (!s.speechKnown && now() - s.startedAt >= limits.noSpeechMs) {
+          fail(s, 'no-speech', true, 'no-speech');
+        }
+        return;
+      }
+      if (raw === 'aborted' && s.status === 'stopping') return;
+      const code: RecognitionErrorCode = KNOWN_BROWSER_CODES.has(raw)
+        ? raw as RecognitionErrorCode
+        : 'unknown';
+      fail(s, code, !FATAL_CODES.has(code));
+    };
+
+    rec.onend = (): void => {
+      if (!live()) return;
+      detachRun(run);
+      s.run = null;
+      s.speechActive = false;
+      s.soundDetected = null;
+      if (s.status === 'stopping') {
+        finish(s, 'completed', s.endReason, null);
+        return;
+      }
+      if (run.noSpeech) {
+        // TRD §5: one retry after browser no-speech, then manual; the second ends the session.
+        s.browserNoSpeechEnds += 1;
+        if (s.browserNoSpeechEnds >= 2) {
+          fail(s, 'no-speech', true, 'no-speech');
+          return;
+        }
+      }
+      const immediate = !run.hadResult && now() - run.startedAt < limits.immediateFailureMs;
+      s.immediateFailures = immediate ? s.immediateFailures + 1 : 0;
+      if (
+        s.immediateFailures >= limits.maxConsecutiveImmediateFailures
+        || s.restarts >= limits.maxRestarts
+      ) {
+        fail(s, 'restart-limit', true);
+        return;
+      }
+      // Exactly one follow-up per browser end, on a macrotask; timers keep running.
+      s.restarts += 1;
+      s.interimText = '';
+      s.timers.restart = setTimeout(() => {
+        delete s.timers.restart;
+        restart(s);
+      }, 0);
+      armSilence(s);
+      emit(s);
+    };
+  }
+
+  function startRun(s: Session): void {
+    let recognition: BrowserRecognitionLike;
+    s.runCount += 1;
+    try {
+      if (!s.ctor) throw new Error('no recognition constructor');
+      recognition = new s.ctor();
+      recognition.lang = 'hi-IN';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+    } catch {
+      fail(s, 'start-failed', true);
+      return;
+    }
+    const run: RunState = {
+      id: s.runCount,
+      recognition,
+      startedAt: now(),
+      hadResult: false,
+      noSpeech: false,
+      ended: false,
+    };
+    s.run = run;
+    bindHandlers(s, run);
+    try {
+      recognition.start();
+    } catch {
+      fail(s, 'start-failed', true);
+    }
+  }
+
+  function restart(s: Session): void {
+    if (active !== s || s.status === 'stopping') return;
+    if (!online(s)) {
+      fail(s, 'offline', true);
+      return;
+    }
+    startRun(s);
+  }
+
+  function tick(s: Session): void {
+    if (active !== s) return;
+    if (!online(s)) {
+      fail(s, 'offline', true);
+      return;
+    }
+    emit(s);
+  }
+
+  function start(
+    options: { recordingId: string; isOnline: () => boolean },
+    onUpdate: (snapshot: RecordingSnapshot) => void,
+  ): boolean {
+    if (active) return false;
+    const ctor = deps.Recognition ?? defaultRecognition();
+    const startedAt = now();
+    const s: Session = {
+      recordingId: options.recordingId,
+      isOnline: options.isOnline,
+      onUpdate,
+      ctor: ctor ?? null,
+      startedAt,
+      status: 'connecting',
+      segments: [],
+      seen: new Set(),
+      interimText: '',
+      pendingInterim: '',
+      soundDetected: null,
+      endReason: null,
+      error: null,
+      runCount: 0,
+      run: null,
+      restarts: 0,
+      immediateFailures: 0,
+      browserNoSpeechEnds: 0,
+      speechKnown: false,
+      speechActive: false,
+      timers: {},
+      tick: null,
+    };
+    active = s;
+    if (!ctor) {
+      fail(s, 'unsupported', false);
+      return false;
+    }
+    if (!online(s)) {
+      fail(s, 'offline', true);
+      return false;
+    }
+    s.timers.max = setTimeout(() => requestStop(s, 'max-duration'), limits.maxSessionMs);
+    s.timers.noSpeech = setTimeout(() => {
+      delete s.timers.noSpeech;
+      if (!s.speechKnown) fail(s, 'no-speech', true, 'no-speech');
+    }, limits.noSpeechMs);
+    s.tick = setInterval(() => tick(s), 1000);
+    emit(s);
+    if (active !== s) return false;
+    startRun(s);
+    return active === s;
+  }
+
+  return {
+    start,
+    stop(): void {
+      const s = active;
+      if (s) requestStop(s, 'stopped');
+    },
+    cancel(): void {
+      const s = active;
+      if (!s) return;
+      active = null;
+      teardown(s);
+      s.status = 'cancelled';
+      s.endReason = 'cancelled';
+      s.error = null;
+      s.soundDetected = null;
+      s.speechActive = false;
+      s.interimText = '';
+      emit(s);
+    },
+    isActive(): boolean {
+      return active !== null;
+    },
+  };
+}

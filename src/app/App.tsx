@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { dateInTimeZone, systemClock, type Clock } from '../domain/clock';
 import { createBeneficiaries } from '../fixtures/beneficiaries';
 import { detectSpeechCapabilities, subscribeSpeechCapabilities } from '../services/speech/capabilities';
+import { createBrowserRecognizer } from '../services/speech/recognition';
 import { createBrowserSpeechSynthesis } from '../services/speech/synthesis';
 import type { SpeechSynthesisProvider } from '../services/speech/contracts';
 import { BottomNav, type Tab } from '../components/BottomNav';
@@ -23,17 +24,23 @@ import { FinalReview } from '../features/visit-review/FinalReview';
 import { SessionReceipt } from '../features/visit-review/SessionReceipt';
 import { createVisitController } from '../features/visit-workflow/controller';
 import type { VisitController } from '../features/visit-workflow/contracts';
+import { createVoiceCapture } from '../features/voice/voiceCapture';
+import type { VoiceCapture } from '../features/voice/contracts';
 import { en, formatDate, hi } from '../i18n';
 import { Settings } from './Settings';
 import { useConnectivity } from './useConnectivity';
 import '../styles/workflow.css';
 
 type Page = Tab | 'settings' | 'anm' | 'visit';
-type Props = { clock?: Clock; controller?: VisitController; synthesis?: SpeechSynthesisProvider };
+type Props = { clock?: Clock; controller?: VisitController; synthesis?: SpeechSynthesisProvider; voice?: VoiceCapture };
 
-export default function App({ clock = systemClock, controller: suppliedController, synthesis: suppliedSynthesis }: Props) {
+export default function App({ clock = systemClock, controller: suppliedController, synthesis: suppliedSynthesis, voice: suppliedVoice }: Props) {
   const [synthesis] = useState(() => suppliedSynthesis ?? createBrowserSpeechSynthesis());
-  const [controller] = useState(() => suppliedController ?? createVisitController({ clock, cancelSpeech: () => synthesis.cancel() }));
+  // The controller is created before the voice capture that depends on it, so it reaches voice through this ref.
+  const voiceRef = useRef<VoiceCapture | null>(null);
+  const [controller] = useState(() => suppliedController ?? createVisitController({
+    clock, cancelSpeech: () => { synthesis.cancel(); voiceRef.current?.cancel(); },
+  }));
   const workflow = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [beneficiaries, setBeneficiaries] = useState(() => createBeneficiaries(clock));
   const [page, setPage] = useState<Page>('today');
@@ -41,14 +48,32 @@ export default function App({ clock = systemClock, controller: suppliedControlle
   const [actionDialog, setActionDialog] = useState<'reset' | 'discard' | null>(null);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [capabilities, setCapabilities] = useState(detectSpeechCapabilities);
+  // Read by the voice capture at start time, so it always sees the current network and simulation state.
+  const liveRef = useRef({ online: true, simulatedOffline: false, capabilities: detectSpeechCapabilities() });
   const mainRef = useRef<HTMLElement>(null);
   const dialogTrigger = useRef<HTMLElement | null>(null);
   const online = useConnectivity();
   const closeDialog = useCallback(() => { setPendingId(null); setActionDialog(null); }, []);
   const inVisit = page === 'visit' && workflow.engine !== null;
   const selected = workflow.beneficiary;
+  const [voice] = useState(() => suppliedVoice ?? createVoiceCapture({
+    recognizer: createBrowserRecognizer(),
+    synthesis,
+    controller,
+    // The recognizer polls this and ends the session with 'offline', keeping heard text as recovered text.
+    isOnline: () => navigator.onLine && !liveRef.current.simulatedOffline,
+    capabilities: () => liveRef.current.capabilities,
+  }));
+  // Speech output goes through the voice capture so the microphone is always stopped before the app speaks.
+  const voiceSynthesis = useMemo<SpeechSynthesisProvider>(() => ({ ...synthesis, speak: voice.speak }), [synthesis, voice]);
+  const stopSpeech = () => { synthesis.cancel(); voice.cancel(); };
 
   useEffect(() => subscribeSpeechCapabilities(setCapabilities), []);
+  useEffect(() => { liveRef.current = { online, simulatedOffline, capabilities }; }, [online, simulatedOffline, capabilities]);
+  useEffect(() => {
+    voiceRef.current = voice;
+    return () => { voiceRef.current = null; };
+  }, [voice]);
   useEffect(() => {
     mainRef.current?.querySelector<HTMLElement>('h1')?.focus();
   }, [page, workflow.phase, workflow.engine?.activePrompt?.promptId]);
@@ -59,13 +84,13 @@ export default function App({ clock = systemClock, controller: suppliedControlle
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
   }, [workflow.engine, workflow.phase]);
   useEffect(() => {
-    const cancelOnHide = () => { if (document.hidden) { synthesis.cancel(); controller.suspend(); } };
+    const cancelOnHide = () => { if (document.hidden) { synthesis.cancel(); voice.cancel(); controller.suspend(); } };
     document.addEventListener('visibilitychange', cancelOnHide);
-    return () => { document.removeEventListener('visibilitychange', cancelOnHide); synthesis.cancel(); };
-  }, [controller, synthesis]);
+    return () => { document.removeEventListener('visibilitychange', cancelOnHide); synthesis.cancel(); voice.cancel(); };
+  }, [controller, synthesis, voice]);
 
   const goToday = () => {
-    synthesis.cancel();
+    stopSpeech();
     if (workflow.phase === 'finalized') controller.closeReceipt();
     else controller.suspend();
     setPage('today');
@@ -82,12 +107,12 @@ export default function App({ clock = systemClock, controller: suppliedControlle
     if (controller.start(beneficiary)) setPage('visit');
   };
   const openAction = (action: 'reset' | 'discard') => {
-    synthesis.cancel();
+    stopSpeech();
     dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActionDialog(action);
   };
   const confirmAction = () => {
-    synthesis.cancel();
+    stopSpeech();
     if (actionDialog === 'reset') {
       controller.reset();
       setBeneficiaries(createBeneficiaries(clock));
@@ -106,19 +131,19 @@ export default function App({ clock = systemClock, controller: suppliedControlle
           onDecline={() => { if (workflow.context) controller.consent('declined', workflow.context); }}
         />;
       case 'extracted': return <ExtractedReview {...props} />;
-      case 'confirming': return <ConfirmationScreen {...props} synthesis={synthesis} />;
+      case 'confirming': return <ConfirmationScreen {...props} synthesis={voiceSynthesis} voice={voice} />;
       case 'correcting':
       case 'asking_missing':
-      case 'manual_field_entry': return <CorrectionScreen {...props} />;
+      case 'manual_field_entry': return <CorrectionScreen {...props} voice={voice} />;
       case 'reviewing_optional': return <OptionalReview {...props} />;
       case 'review':
       case 'finalizing': return <FinalReview {...props} />;
       case 'finalized': return <SessionReceipt {...props} onReturn={goToday} />;
       case 'processing':
         if (workflow.editingField === 'symptoms' || workflow.editingField === 'medicinesGiven') return <OptionalReview {...props} />;
-        if (workflow.editingField) return <CorrectionScreen {...props} />;
-        return <Capture {...props} />;
-      default: return <Capture {...props} />;
+        if (workflow.editingField) return <CorrectionScreen {...props} voice={voice} />;
+        return <Capture {...props} voice={voice} />;
+      default: return <Capture {...props} voice={voice} />;
     }
   };
 
@@ -155,8 +180,8 @@ export default function App({ clock = systemClock, controller: suppliedControlle
         {page === 'claim' && <><h1 tabIndex={-1}>{hi.claimHeading}</h1><p className="english" lang="en">{en.claim}</p><EmptyState title={hi.claimEmpty} description={hi.claimHelp} icon="claim" /></>}
         {page === 'settings' && <>
           <button type="button" className="back-button" onClick={() => setPage('today')}><Icon name="back" />{hi.back}</button>
-          <Settings simulatedOffline={simulatedOffline} onToggleOffline={() => setSimulatedOffline((value) => !value)} capabilities={capabilities} consent={workflow.consent}
-            onRevoke={() => { synthesis.cancel(); controller.revokeConsent(); }} onAnm={() => setPage('anm')} onReset={() => openAction('reset')} />
+          <Settings simulatedOffline={simulatedOffline} onToggleOffline={() => { const next = !simulatedOffline; liveRef.current.simulatedOffline = next; setSimulatedOffline(next); }} capabilities={capabilities} consent={workflow.consent}
+            onRevoke={() => { stopSpeech(); controller.revokeConsent(); }} onAnm={() => setPage('anm')} onReset={() => openAction('reset')} />
         </>}
         {page === 'anm' && <><h1 tabIndex={-1}>{hi.anmHeading}</h1><p className="english" lang="en">{en.anm}</p><EmptyState title={hi.anmEmpty} description={hi.anmHelp} icon="people" /><PrimaryButton variant="secondary" onClick={() => setPage('today')}>{hi.returnAsha}</PrimaryButton></>}
         <aside className="synthetic-disclaimer"><strong>{hi.synthetic} · {hi.prototype}</strong><p>{hi.syntheticDetail}</p></aside>
@@ -166,7 +191,7 @@ export default function App({ clock = systemClock, controller: suppliedControlle
     {pendingId && selected && <DraftSwitchDialog current={selected} returnFocusTo={dialogTrigger.current} onCancel={closeDialog}
       onResume={() => { closeDialog(); setPage('visit'); }} onDiscard={() => {
         const beneficiary = beneficiaries.find((item) => item.id === pendingId);
-        synthesis.cancel(); controller.discard(); closeDialog();
+        stopSpeech(); controller.discard(); closeDialog();
         if (beneficiary && controller.start(beneficiary)) setPage('visit');
       }} />}
     {actionDialog && <ConfirmActionDialog title={actionDialog === 'reset' ? hi.resetTitle : hi.discardTitle} description={actionDialog === 'reset' ? hi.resetHelp : hi.discardHelp}

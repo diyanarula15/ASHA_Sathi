@@ -1,0 +1,27 @@
+.mic-control { display: grid; justify-items: center; gap: 12px; min-width: 0; margin: 24px 0; text-align: center; }
+.mic-control-stage { position: relative; display: grid; place-items: center; width: 112px; height: 112px; }
+.mic-control-ring { position: absolute; inset: 0; border: 3px solid var(--color-primary); border-radius: 50%; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .mic-control-ring { animation: mic-control-ring 1.6s ease-in-out infinite; }
+}
+@keyframes mic-control-ring {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.08); opacity: 0.35; }
+}
+.mic-control-button { position: relative; z-index: 1; width: 104px; height: 104px; min-width: 96px; min-height: 96px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px; border-radius: 50%; border: 2px solid var(--color-control-border); color: var(--color-primary); background: var(--color-primary-soft); font-size: 18px; font-weight: 650; }
+.mic-control-button:disabled { color: var(--color-muted); background: var(--color-canvas); border-color: var(--color-control-border); }
+.mic-control-button--stop { border-radius: 20px; border-color: var(--color-primary); color: var(--color-surface); background: var(--color-primary); }
+.mic-control-button--stop:disabled { color: var(--color-muted); background: var(--color-canvas); border-color: var(--color-control-border); }
+.mic-control-square { display: block; width: 32px; height: 32px; border-radius: 6px; background: currentColor; }
+.mic-control-elapsed { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--color-ink); }
+.mic-control-transcript { width: 100%; min-height: 56px; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); color: var(--color-ink); text-align: left; overflow-wrap: anywhere; }
+.mic-control-final { color: var(--color-ink); }
+.mic-control-interim { color: var(--color-muted); font-style: italic; }
+.mic-control-placeholder { color: var(--color-muted); }
+.mic-control-status { min-height: 1.65em; color: var(--color-primary); font-weight: 650; }
+.mic-control-reason { padding: 12px 16px; width: 100%; border-radius: 12px; color: var(--color-ink); background: var(--color-amber-soft); text-align: left; }
+.mic-control-recovered { width: 100%; display: grid; gap: 12px; padding: 16px; border: 1px solid var(--color-control-border); border-radius: 12px; background: var(--color-surface); text-align: left; }
+.mic-control-recovered-title { color: var(--color-amber); font-weight: 650; }
+.mic-control-recovered-text { color: var(--color-ink); overflow-wrap: anywhere; }
+.mic-control-emphasis { width: 100%; padding: 12px 16px; border-radius: 12px; color: var(--color-ink); background: var(--color-primary-soft); font-weight: 650; text-align: left; }
+.mic-control .status-label { font-size: 18px; }

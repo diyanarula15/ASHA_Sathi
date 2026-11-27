@@ -2,8 +2,11 @@ import { useRef, useState, type FormEvent } from 'react';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { confirmationHi as copy } from '../../i18n/confirmation';
+import { voiceCopy } from '../../i18n/voice';
 import type { RequiredField, TargetedParseOrigin } from '../../domain/engineContracts';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
+import { MicControl } from '../voice/MicControl';
+import type { VoiceCapture } from '../voice/contracts';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import { NumericKeypad } from './NumericKeypad';
 import '../../styles/confirmation.css';
@@ -12,6 +15,7 @@ type Props = {
   snapshot: VisitWorkflowSnapshot;
   controller: VisitController;
   synthesis?: SpeechSynthesisProvider;
+  voice?: VoiceCapture;
 };
 
 function isRequiredField(field: string | null): field is RequiredField {
@@ -24,7 +28,7 @@ export function CorrectionScreen(props: Props) {
   return <CorrectionEditor key={`${snapshot.context.sessionId}:${snapshot.editingField}`} {...props} field={snapshot.editingField} />;
 }
 
-function CorrectionEditor({ snapshot, controller, field }: Props & { field: RequiredField }) {
+function CorrectionEditor({ snapshot, controller, field, voice }: Props & { field: RequiredField }) {
   const [text, setText] = useState('');
   const [date, setDate] = useState('');
   const [dateError, setDateError] = useState(false);
@@ -76,6 +80,15 @@ function CorrectionEditor({ snapshot, controller, field }: Props & { field: Requ
         </form> : <NumericKeypad field={field} disabled={busy}
           onSubmit={(answer) => { if (origin) void controller.submitCorrection(answer, 'keypad', origin); }} />}
       </> : <>
+        {voice && origin && (
+          <MicControl
+            voice={voice}
+            context={{ kind: 'field_answer', origin }}
+            label={voiceCopy.labels.correction}
+            disabled={busy}
+            onRecovered={(recovered) => setText(recovered)}
+          />
+        )}
         <form className="typed-correction" onSubmit={submit} noValidate>
           <label htmlFor="targeted-answer">{copy.correctionText}</label>
           <input ref={typedRef} id="targeted-answer" type="text" value={text} placeholder={placeholder} disabled={busy}

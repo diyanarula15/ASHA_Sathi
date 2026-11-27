@@ -3,9 +3,12 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { formatDate } from '../../i18n';
 import { confirmationHi as copy } from '../../i18n/confirmation';
+import { voiceCopy } from '../../i18n/voice';
 import { formatBPReadback, formatDateReadback, formatMonthsReadback } from '../../domain/language/numberToWords';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
 import { createBrowserSpeechSynthesis, SpeechSynthesisFailure } from '../../services/speech/synthesis';
+import { MicControl } from '../voice/MicControl';
+import type { VoiceCapture } from '../voice/contracts';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import '../../styles/confirmation.css';
 
@@ -13,9 +16,10 @@ type Props = {
   snapshot: VisitWorkflowSnapshot;
   controller: VisitController;
   synthesis?: SpeechSynthesisProvider;
+  voice?: VoiceCapture;
 };
 
-export function ConfirmationScreen({ snapshot, controller, synthesis }: Props) {
+export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: Props) {
   const provider = useMemo(() => synthesis ?? createBrowserSpeechSynthesis(), [synthesis]);
   const prompt = snapshot.engine?.activePrompt;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -79,6 +83,7 @@ export function ConfirmationScreen({ snapshot, controller, synthesis }: Props) {
     if (responding) return;
     playbackGeneration.current += 1;
     provider.cancel();
+    voice?.cancel();
     if (controller.confirm({ ...prompt, response })) {
       setResponding(true);
       feedbackTimer.current = setTimeout(() => setResponding(false), 200);
@@ -104,6 +109,9 @@ export function ConfirmationScreen({ snapshot, controller, synthesis }: Props) {
           {copy.change}
         </PrimaryButton>
       </div>
+      {voice && (
+        <MicControl voice={voice} context={{ kind: 'confirmation', prompt }} label={voiceCopy.labels.confirmation} disabled={responding} />
+      )}
     </section>
   );
 }

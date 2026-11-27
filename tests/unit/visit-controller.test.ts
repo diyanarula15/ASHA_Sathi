@@ -741,3 +741,30 @@ describe('visit controller: discard or reset while finalization is in flight', (
     expect(h.repository.count()).toBe(1);
   });
 });
+
+describe('visit controller: browser input needs recording consent', () => {
+  it.each(['unknown', 'declined'] as const)('consent %s: browser transcript is ignored, typed still works', async (consent) => {
+    const h = makeController();
+    h.c.start(ben('P01'), consent === 'unknown' ? 'unknown' : 'declined');
+    if (consent === 'unknown') {
+      // An unknown consent screen still has an engine; browser input must not bypass it.
+      const before = h.c.getSnapshot();
+      await h.c.submitTranscript('BP 130 by 90', 'browser', ctxOf(h.c));
+      expect(h.c.getSnapshot()).toBe(before);
+      return;
+    }
+    const before = h.c.getSnapshot();
+    await h.c.submitTranscript('BP 130 by 90', 'browser', ctxOf(h.c));
+    expect(h.c.getSnapshot()).toBe(before);
+    await h.c.submitTranscript('BP 130 by 90', 'typed', ctxOf(h.c));
+    expect(engineOf(h.c).visit.bp.value).toEqual({ systolic: 130, diastolic: 90 });
+  });
+
+  it('consent granted: browser transcript is parsed', async () => {
+    const h = makeController();
+    h.c.start(ben('P01'), 'granted');
+    await h.c.submitTranscript('BP 130 by 90', 'browser', ctxOf(h.c));
+    expect(h.c.getSnapshot().inputMode).toBe('browser');
+    expect(engineOf(h.c).visit.bp.value).toEqual({ systolic: 130, diastolic: 90 });
+  });
+});

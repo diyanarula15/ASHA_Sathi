@@ -289,7 +289,8 @@ describe('Phase 3 QA: correction and confirmation integrity', () => {
     await user.click(patient('P01'));
     await user.click(screen.getByRole('button', { name: 'अनुमति दें' }));
     expect(screen.getByRole('button', { name: 'बोलना शुरू करें' })).toBeDisabled();
-    expect(screen.getByText('लाइव आवाज़ अभी उपलब्ध नहीं है')).toBeVisible();
+    // Phase 4 copy: jsdom has no SpeechRecognition, so the mic is truthfully unsupported.
+    expect(screen.getByText('इस फ़ोन पर आवाज़ पहचान उपलब्ध नहीं है। लिखकर भरें या नमूना चलाएँ।')).toBeVisible();
   });
 });
 
