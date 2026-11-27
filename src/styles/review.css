@@ -29,3 +29,8 @@
 .receipt-facts > div { display: grid; gap: 4px; padding: 12px 16px; border-bottom: 1px solid var(--color-border); }
 .receipt-facts dt { color: var(--color-muted); font-size: 14px; }
 .receipt-facts dd { margin: 0; font-size: 22px; font-weight: 650; overflow-wrap: anywhere; }
+.receipt-notice h1 { margin: 0; }
+.visit-statuses { display: flex; flex-wrap: wrap; gap: 8px; }
+.visit-history-list, .visit-history-card { display: grid; gap: 12px; }
+.visit-history-list { margin-top: 16px; }
+.visit-history-card h2, .visit-history-card > p { margin: 0; }

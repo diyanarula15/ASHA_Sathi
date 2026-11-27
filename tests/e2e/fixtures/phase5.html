@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Phase 5 browser fault fixture</title></head>
+<body><div id="root"></div><script type="module">
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import App from '/src/app/App.tsx';
+  import { createLocalVisitRepository } from '/src/services/persistence/localRepository.ts';
+  import { createVisitController } from '/src/features/visit-workflow/controller.ts';
+  import { createSimulatedRemoteAdapter } from '/src/services/sync/index.ts';
+  import { parseVisit, parseTargetedField } from '/src/domain/parser/parseVisit.ts';
+  import '/src/styles/index.css';
+  const repository = createLocalVisitRepository();
+  const remote = createSimulatedRemoteAdapter(repository);
+  const faults = { failRemote: false, holdRemote: false, releaseRemote: null, holdParse: false, releaseParse: null, holdFinalize: false, releaseFinalize: null };
+  const accept = repository.accept.bind(repository);
+  repository.accept = async (candidate) => {
+    const result = await accept(candidate);
+    if (faults.holdFinalize) await new Promise(resolve => { faults.releaseFinalize = resolve; });
+    return result;
+  };
+  const controller = createVisitController({ persistence: repository, parser: {
+    full(text, context) {
+      const result = parseVisit(text, context);
+      return faults.holdParse ? new Promise(resolve => { faults.releaseParse = () => resolve(result); }) : result;
+    },
+    targeted: parseTargetedField,
+  }});
+  window.phase5Fixture = { faults, controller, repository };
+  const injectedRemote = { async upsert(visit, signal) {
+    if (faults.failRemote) throw new Error('Injected simulated remote failure');
+    if (faults.holdRemote) await new Promise(resolve => { faults.releaseRemote = resolve; });
+    return remote.upsert(visit, signal);
+  }};
+  createRoot(document.getElementById('root')).render(React.createElement(App, { repository, controller, remote: injectedRemote }));
+</script></body></html>

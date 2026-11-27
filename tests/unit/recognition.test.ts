@@ -380,7 +380,7 @@ describe('browser recognizer: stop, cancel and restarts', () => {
     engine.last().fireStart();
     for (let elapsed = 2_000; elapsed <= 60_000; elapsed += 2_000) {
       vi.advanceTimersByTime(2_000);
-      engine.last().fireResult([['wah', false]]);
+      engine.last().fireResult([[`wah ${elapsed}`, false]]);
       if (elapsed % 10_000 === 0 && elapsed < 60_000) {
         engine.last().fireEnd();
         vi.advanceTimersByTime(0);
@@ -562,13 +562,11 @@ describe('browser recognizer: no-speech retry and interim recovery', () => {
     expect(latest()).toMatchObject({ status: 'completed', interimText: 'BP 130 by 90', finalText: '' });
   });
 
-  it('a later non-empty final supersedes the pending interim', () => {
-    const { engine, latest, begin, endRun, recognizer } = setup();
+  it('a non-empty final supersedes the pending interim at the same index of the same run', () => {
+    const { engine, latest, begin, recognizer } = setup();
     begin();
     engine.last().fireStart();
     engine.last().fireResult([['BP 130 by 90', false]]);
-    endRun();
-    engine.last().fireStart();
     engine.last().fireResult([['BP 113 by 90', true]]);
     recognizer.stop();
     engine.last().fireEnd();

@@ -6,6 +6,7 @@ import { PrimaryButton } from './PrimaryButton';
 
 type DraftSwitchDialogProps = {
   current: Beneficiary;
+  error?: string;
   returnFocusTo: HTMLElement | null;
   onResume: () => void;
   onDiscard: () => void;
@@ -13,7 +14,7 @@ type DraftSwitchDialogProps = {
 };
 
 export function DraftSwitchDialog({
-  current, returnFocusTo, onResume, onDiscard, onCancel,
+  current, error, returnFocusTo, onResume, onDiscard, onCancel,
 }: DraftSwitchDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -40,5 +41,5 @@ export function DraftSwitchDialog({
       });
     };
   }, [onCancel, returnFocusTo]);
-  return <div className="modal-backdrop"><div ref={dialogRef} className="draft-dialog" role="dialog" aria-modal="true" aria-labelledby="draft-dialog-title" aria-describedby="draft-dialog-description"><h2 id="draft-dialog-title">{hi.draftSwitch}</h2><p id="draft-dialog-description">{hi.draftSwitchHelp}</p><PatientHeader beneficiary={current}/><div className="button-stack"><PrimaryButton onClick={onResume}>{hi.resumeOld}</PrimaryButton><PrimaryButton variant="danger" onClick={onDiscard}>{hi.discardSwitch}</PrimaryButton><PrimaryButton variant="secondary" onClick={onCancel}>{hi.stay}</PrimaryButton></div></div></div>;
+  return <div className="modal-backdrop"><div ref={dialogRef} className="draft-dialog" role="dialog" aria-modal="true" aria-labelledby="draft-dialog-title" aria-describedby="draft-dialog-description"><h2 id="draft-dialog-title">{hi.draftSwitch}</h2><p id="draft-dialog-description">{hi.draftSwitchHelp}</p><PatientHeader beneficiary={current}/>{error && <p className="capture-error" role="alert">{error}</p>}<div className="button-stack"><PrimaryButton onClick={onResume}>{hi.resumeOld}</PrimaryButton><PrimaryButton variant="danger" onClick={onDiscard}>{hi.discardSwitch}</PrimaryButton><PrimaryButton variant="secondary" onClick={onCancel}>{hi.stay}</PrimaryButton></div></div></div>;
 }

@@ -533,7 +533,7 @@ describe('P4 adversarial: timers', () => {
     expect(h.voice.start({ kind: 'visit_summary' })).toBe(true);
     run().fireStart();
     for (let t = 0; t < 40; t += 1) {
-      run().fireResult([[`w${t}`, true]]);
+      run().fireResult([[`w${t}`, false]]);
       vi.advanceTimersByTime(1_500);
     }
     expect(h.voice.getState().recording?.endReason).toBe('max-duration');
@@ -962,7 +962,8 @@ describe('Round 2 probes: pending interim, cancel recovery, no-speech counting, 
     tapStopAndEnd(h);
     await settle();
     expect(h.voice.getState().recording?.finalText).toBe('Saat mahine');
-    expect(engineOf(h).visit.monthsPregnant.value).toBe(7);
+    expect(h.voice.getState().recoveredText).toBe('Saat mahine BP 130 by 90');
+    expect(engineOf(h).visit.monthsPregnant.value).toBeNull();
     expect(bpOf(h).value).toBeNull();
   });
 

@@ -69,6 +69,7 @@ interface RunState {
   hadResult: boolean;
   noSpeech: boolean;
   ended: boolean;
+  pendingInterim: Map<number, string>;
 }
 
 interface Session {
@@ -81,8 +82,8 @@ interface Session {
   segments: string[];
   seen: Set<string>;
   interimText: string;
-  /** Last non-empty interim not yet superseded by a final result; shown in terminal snapshots only. */
-  pendingInterim: string;
+  /** Unresolved text from ended browser runs, retained for typed recovery. */
+  previousInterim: string[];
   soundDetected: boolean | null;
   endReason: RecordingEndReason | null;
   error: { code: RecognitionErrorCode; recoverable: boolean } | null;
@@ -91,7 +92,7 @@ interface Session {
   restarts: number;
   immediateFailures: number;
   browserNoSpeechEnds: number;
-  speechKnown: boolean;
+  lastSpeechAt: number | null;
   speechActive: boolean;
   timers: Partial<Record<TimerKey, ReturnType<typeof setTimeout>>>;
   tick: ReturnType<typeof setInterval> | null;
@@ -197,7 +198,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     s.endReason = endReason;
     s.error = error;
     // Terminal snapshots keep the unfinalized interim for editing; it never reaches finalText.
-    s.interimText = s.pendingInterim;
+    s.interimText = [...s.previousInterim, s.interimText].filter(Boolean).join(' ');
     s.soundDetected = null;
     s.speechActive = false;
     emit(s);
@@ -227,18 +228,23 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
   }
 
   function markSpeech(s: Session): void {
-    s.speechKnown = true;
+    s.lastSpeechAt = now();
     clearTimers(s, ['noSpeech']);
   }
 
   /** Silence is measured from the last result or speech event, never while speech is active. */
   function armSilence(s: Session): void {
     clearTimers(s, ['silence']);
-    if (!s.speechKnown || s.speechActive || s.status === 'stopping') return;
+    if (s.lastSpeechAt === null || s.speechActive || s.status === 'stopping') return;
+    const remaining = Math.max(0, limits.silenceMs - (now() - s.lastSpeechAt));
+    if (remaining === 0) {
+      requestStop(s, 'silence');
+      return;
+    }
     s.timers.silence = setTimeout(() => {
       delete s.timers.silence;
       if (!s.speechActive) requestStop(s, 'silence');
-    }, limits.silenceMs);
+    }, remaining);
   }
 
   /** Graceful stop: no restart, accept final results for stopGraceMs, then complete. */
@@ -311,10 +317,6 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     rec.onresult = (event): void => {
       // Record text before the connectivity check: a final delivered as the link drops is kept for recovery.
       if (!isCurrentRun(s, run)) return;
-      run.hadResult = true;
-      s.browserNoSpeechEnds = 0;
-      markSpeech(s);
-      const interim: string[] = [];
       let appendedFinal = false;
       const results = event.results;
       for (let index = 0; index < results.length; index += 1) {
@@ -324,21 +326,23 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
         if (result.isFinal) {
           // Keyed by run and result index, never by text: users may repeat words on purpose.
           const key = `${run.id}:${index}`;
-          if (!s.seen.has(key)) {
+          if (text && !s.seen.has(key)) {
             s.seen.add(key);
-            if (text) {
-              s.segments.push(text);
-              appendedFinal = true;
-            }
+            s.segments.push(text);
+            appendedFinal = true;
           }
+          if (text) run.pendingInterim.delete(index);
         } else if (text) {
-          interim.push(text);
+          run.pendingInterim.set(index, text);
         }
       }
-      // An empty final alone must not wipe the current interim text.
-      if (appendedFinal || interim.length > 0) s.interimText = interim.join(' ');
-      if (appendedFinal) s.pendingInterim = '';
-      if (s.interimText) s.pendingInterim = s.interimText;
+      const interimText = [...run.pendingInterim.values()].join(' ');
+      if (appendedFinal || interimText !== s.interimText) {
+        run.hadResult = true;
+        s.browserNoSpeechEnds = 0;
+        markSpeech(s);
+        s.interimText = interimText;
+      }
       if (!online(s)) {
         fail(s, 'offline', true);
         return;
@@ -353,7 +357,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       if (raw === 'no-speech') {
         // Browser no-speech is a run end (one retry allowed, see onend) unless the logical timeout has elapsed.
         run.noSpeech = true;
-        if (!s.speechKnown && now() - s.startedAt >= limits.noSpeechMs) {
+        if (s.lastSpeechAt === null && now() - s.startedAt >= limits.noSpeechMs) {
           fail(s, 'no-speech', true, 'no-speech');
         }
         return;
@@ -393,13 +397,15 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
         return;
       }
       // Exactly one follow-up per browser end, on a macrotask; timers keep running.
+      armSilence(s);
+      if (active !== s) return;
       s.restarts += 1;
+      if (s.interimText) s.previousInterim.push(s.interimText);
       s.interimText = '';
       s.timers.restart = setTimeout(() => {
         delete s.timers.restart;
         restart(s);
       }, 0);
-      armSilence(s);
       emit(s);
     };
   }
@@ -425,6 +431,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       hadResult: false,
       noSpeech: false,
       ended: false,
+      pendingInterim: new Map(),
     };
     s.run = run;
     bindHandlers(s, run);
@@ -470,7 +477,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       segments: [],
       seen: new Set(),
       interimText: '',
-      pendingInterim: '',
+      previousInterim: [],
       soundDetected: null,
       endReason: null,
       error: null,
@@ -479,7 +486,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       restarts: 0,
       immediateFailures: 0,
       browserNoSpeechEnds: 0,
-      speechKnown: false,
+      lastSpeechAt: null,
       speechActive: false,
       timers: {},
       tick: null,
@@ -496,7 +503,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     s.timers.max = setTimeout(() => requestStop(s, 'max-duration'), limits.maxSessionMs);
     s.timers.noSpeech = setTimeout(() => {
       delete s.timers.noSpeech;
-      if (!s.speechKnown) fail(s, 'no-speech', true, 'no-speech');
+      if (s.lastSpeechAt === null) fail(s, 'no-speech', true, 'no-speech');
     }, limits.noSpeechMs);
     s.tick = setInterval(() => tick(s), 1000);
     emit(s);

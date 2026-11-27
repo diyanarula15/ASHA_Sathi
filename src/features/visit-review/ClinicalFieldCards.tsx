@@ -1,20 +1,26 @@
 import type { EngineState } from '../../domain/confirmation';
 import type { ClinicalField } from '../../domain/engineContracts';
+import type { Visit } from '../../domain/types';
 import { isISODate } from '../../domain/date';
 import { FieldCard } from '../../components/FieldCard';
 import { formatDate } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
 import { OptionalFindings } from './OptionalFindings';
 
-type ClinicalFieldCardsProps = {
-  engine: EngineState;
+type VisitFieldCardsProps = {
+  visit: Visit;
   onEdit?: (field: ClinicalField) => void;
   showNotes?: boolean;
+  notesAcknowledged?: boolean;
 };
 
-/** Shared field presentation for extraction and final review; all values come from the engine. */
-export function ClinicalFieldCards({ engine, onEdit, showNotes = true }: ClinicalFieldCardsProps) {
-  const { visit } = engine;
+type ClinicalFieldCardsProps = Omit<VisitFieldCardsProps, 'visit' | 'notesAcknowledged'> & { engine: EngineState };
+
+export function ClinicalFieldCards({ engine, ...props }: ClinicalFieldCardsProps) {
+  return <VisitFieldCards {...props} visit={engine.visit} notesAcknowledged={engine.acknowledgement?.notes === true} />;
+}
+
+export function VisitFieldCards({ visit, onEdit, showNotes = true, notesAcknowledged = false }: VisitFieldCardsProps) {
   const bp = visit.bp.value;
   const months = visit.monthsPregnant.value;
   const date = visit.followUpDate.value;
@@ -49,6 +55,7 @@ export function ClinicalFieldCards({ engine, onEdit, showNotes = true }: Clinica
         label={captureCopy.labels.symptoms}
         englishLabel={captureCopy.englishLabels.symptoms}
         state={visit.symptoms.state}
+        evidence={visit.symptoms.evidence}
         onEdit={edit('symptoms')}
       >
         <OptionalFindings field="symptoms" value={visit.symptoms} />
@@ -57,6 +64,7 @@ export function ClinicalFieldCards({ engine, onEdit, showNotes = true }: Clinica
         label={captureCopy.labels.medicinesGiven}
         englishLabel={captureCopy.englishLabels.medicinesGiven}
         state={visit.medicinesGiven.state}
+        evidence={visit.medicinesGiven.evidence}
         onEdit={edit('medicinesGiven')}
       >
         <OptionalFindings field="medicinesGiven" value={visit.medicinesGiven} />
@@ -66,7 +74,7 @@ export function ClinicalFieldCards({ engine, onEdit, showNotes = true }: Clinica
           label={captureCopy.labels.notes}
           englishLabel={captureCopy.englishLabels.notes}
           value={visit.notes || null}
-          state={engine.acknowledgement?.notes === true ? 'confirmed' : visit.notes ? 'needs_confirmation' : 'missing'}
+          state={notesAcknowledged ? 'confirmed' : visit.notes ? 'needs_confirmation' : 'missing'}
           evidence={visit.transcript ? [visit.transcript] : undefined}
         />
       )}

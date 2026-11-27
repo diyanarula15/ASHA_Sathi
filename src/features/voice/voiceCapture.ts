@@ -11,7 +11,6 @@ type Current = {
   id: number;
   listening: ListeningContext;
   visit: VisitSessionContext;
-  target: string;
   settled: boolean;
 };
 
@@ -39,7 +38,7 @@ function spokenCorrectionRemainder(text: string): string | null {
 
 /** Failure counts are scoped to one visit draft, so a failure never carries over to another patient. */
 function targetOf(context: ListeningContext, visit: VisitSessionContext): string {
-  const scope = `${visit.draftId}`;
+  const scope = visit.sessionId;
   switch (context.kind) {
     case 'visit_summary': return `visit_summary:${scope}`;
     case 'confirmation': return `confirmation:${scope}:${context.prompt.promptId}`;
@@ -56,7 +55,8 @@ function isStillCurrent(context: ListeningContext, snapshot: VisitWorkflowSnapsh
     return snapshot.phase === 'confirming' && engine.activePrompt?.promptId === context.prompt.promptId;
   }
   const active = engine.activeParseRequest;
-  return active?.kind === 'targeted'
+  return (snapshot.phase === 'asking_missing' || snapshot.phase === 'correcting')
+    && active?.kind === 'targeted'
     && active.origin.requestId === context.origin.requestId
     && active.origin.fieldVersion === context.origin.fieldVersion;
 }
@@ -102,9 +102,8 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
   }
 
   function countFailure(done: Current) {
-    failures += 1;
-    // Two failed attempts at the same field go to manual control (FR-09); summaries have no field.
-    if (done.listening.kind !== 'visit_summary' && failures >= 2) controller.useManualControl(done.visit);
+    if (done.listening.kind === 'field_answer') controller.failVoiceCorrection(done.listening.origin);
+    else failures += 1;
   }
 
   /** True only when the controller accepted the submission synchronously (it publishes 'processing' first). */
@@ -149,7 +148,8 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     if (code === 'not-allowed') sticky = 'permission-denied';
     if (code === 'audio-capture') sticky = 'microphone-unavailable';
     // Device-level failures stay sticky even if the visit has moved on; everything else is dropped silently.
-    if (!sameVisit(done.visit, controller.getSnapshot().context)) {
+    const workflow = controller.getSnapshot();
+    if (!sameVisit(done.visit, workflow.context) || !isStillCurrent(done.listening, workflow)) {
       // Dropped silently: a recording for another visit must not stay exposed as the current context.
       if (current === done) current = null;
       return;
@@ -157,17 +157,16 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
 
     const finalText = snapshot.finalText.trim();
     const interimText = snapshot.interimText.trim();
-    if (snapshot.status === 'error') {
+    if (snapshot.status === 'error' || interimText) {
       const combined = [finalText, interimText].filter(Boolean).join(' ');
       if (combined) { recoveredText = combined; recoveredVisit = done.visit; }
-      if (code !== 'not-allowed' && code !== 'audio-capture') countFailure(done);
+      if ((!finalText || snapshot.status === 'error') && code !== 'not-allowed' && code !== 'audio-capture') countFailure(done);
       return;
     }
     if (finalText) {
       routeFinal(done, finalText);
       return;
     }
-    if (interimText) { recoveredText = interimText; recoveredVisit = done.visit; }
     countFailure(done);
   }
 
@@ -182,20 +181,20 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       }
       const done = current;
       done.settled = true;
-      notify();
       if (snapshot.status !== 'cancelled') settle(done, snapshot);
       notify();
     };
   }
 
-  function cancel() {
+  function cancelRecording() {
     const live = current;
+    if (live?.settled && recoveredText) return;
     const wasActive = live !== null && !live.settled;
     // Read the heard text first: the recognizer may report 'cancelled' synchronously inside cancel().
     const heard = wasActive ? heardOf(recording) : null;
+    current = null;
     recognizer.cancel();
     if (!live) return;
-    current = null;
     if (wasActive && recording) recording = { ...recording, status: 'cancelled', endReason: 'cancelled' };
     // Heard text is kept for explicit typed recovery only; it is never submitted.
     if (heard) {
@@ -205,8 +204,13 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     notify();
   }
 
+  function cancel() {
+    synthesis.cancel();
+    cancelRecording();
+  }
+
   function speak(options: Parameters<SpeechSynthesisProvider['speak']>[0]) {
-    cancel();
+    if (current && !current.settled) cancelRecording();
     return synthesis.speak(options);
   }
 
@@ -227,11 +231,11 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     recording = null;
     sessionSequence += 1;
     const id = sessionSequence;
-    current = { id, listening: context, visit, target, settled: false };
+    current = { id, listening: context, visit, settled: false };
     notify();
     const started = recognizer.start({ recordingId: createId(), isOnline }, onUpdate(id));
     if (!started) {
-      if (current?.id === id) current = null;
+      if (current?.id === id && !current.settled) current = null;
       notify();
       return false;
     }
@@ -241,14 +245,19 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
 
   return {
     getState(): VoiceCaptureState {
-      const offered = recoveredText !== null && sameVisit(recoveredVisit, controller.getSnapshot().context)
+      const workflow = controller.getSnapshot();
+      const visible = current && sameVisit(current.visit, workflow.context) ? current : null;
+      const offered = recoveredText !== null && sameVisit(recoveredVisit, workflow.context)
         ? recoveredText : null;
+      const field = visible?.listening.kind === 'field_answer' ? visible.listening.origin.field : null;
+      const fieldFailures = field === 'bp' || field === 'monthsPregnant' || field === 'followUpDate'
+        ? workflow.correctionAttempts[field] : null;
       const next: VoiceCaptureState = {
         availability: availability(),
         recording,
-        listening: current?.listening ?? null,
-        visit: current?.visit ?? null,
-        failures,
+        listening: visible?.listening ?? null,
+        visit: visible?.visit ?? null,
+        failures: fieldFailures ?? failures,
         recoveredText: offered,
       };
       if (cached && sameState(cached, next)) return cached;

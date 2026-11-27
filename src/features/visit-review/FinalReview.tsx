@@ -6,12 +6,13 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { ReviewFlag } from '../../components/ReviewFlag';
 import { hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
+import { persistenceCopy } from '../../i18n/persistence';
 import { reviewCopy, saveReasonText } from '../../i18n/review';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import { ClinicalFieldCards } from './ClinicalFieldCards';
 import '../../styles/review.css';
 
-type FinalReviewProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController };
+type FinalReviewProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController; durable?: boolean };
 
 const ACK_ITEMS: ReadonlyArray<{ key: keyof FinalReviewInput; label: string }> = [
   { key: 'identity', label: reviewCopy.acks.identity },
@@ -31,7 +32,7 @@ const ACK_CODES = new Set<SaveRejectionCode>(Object.values(ACK_REASON_CODE));
 const RESOLVED_BY_ACK = new Set<SaveRejectionCode>([...ACK_CODES, 'OPTIONAL_FIELD_UNCONFIRMED', 'FINAL_ACK_STALE']);
 
 /** Shows the final record; checkbox state is sent with the explicit final tap, and save rules stay in the domain. */
-export function FinalReview({ snapshot, controller }: FinalReviewProps) {
+export function FinalReview({ snapshot, controller, durable = false }: FinalReviewProps) {
   // Ticks belong to the exact record they were given for; a changed record starts unticked.
   const currentFingerprint = snapshot.engine ? getRecordFingerprint(snapshot.engine.visit) : '';
   const [tickState, setTickState] = useState<{ fingerprint: string; ack: FinalReviewInput }>(() => {
@@ -64,7 +65,9 @@ export function FinalReview({ snapshot, controller }: FinalReviewProps) {
     .map(({ key }) => ({ code: ACK_REASON_CODE[key], message: '' }));
   const remaining = [...domainReasons, ...uncheckedReasons];
   const finalize = async () => {
-    controller.acknowledge(ack, context);
+    if (!controller.acknowledge(ack, context)) return;
+    const acknowledged = controller.getSnapshot().engine;
+    if (acknowledged) setTickState({ fingerprint: getRecordFingerprint(acknowledged.visit), ack });
     await controller.finalize(context);
   };
 
@@ -122,8 +125,8 @@ export function FinalReview({ snapshot, controller }: FinalReviewProps) {
           </ul>
         </section>
       )}
-      {error === 'REPOSITORY_FAILED' && <p className="capture-error" role="alert"><Icon name="alert" />{reviewCopy.repositoryFailed}</p>}
-      {finalizing && <p className="capture-processing" role="status">{reviewCopy.finalizing}</p>}
+      {error === 'REPOSITORY_FAILED' && <p className="capture-error" role="alert"><Icon name="alert" />{durable ? persistenceCopy.saveFailed : reviewCopy.repositoryFailed}</p>}
+      {finalizing && <p className="capture-processing" role="status">{durable ? persistenceCopy.saving : reviewCopy.finalizing}</p>}
 
       <div className="button-stack">
         <PrimaryButton
@@ -131,7 +134,7 @@ export function FinalReview({ snapshot, controller }: FinalReviewProps) {
           aria-describedby={remaining.length > 0 ? 'final-blockers' : undefined}
           onClick={() => { void finalize(); }}
         >
-          {reviewCopy.finalize}
+          {durable ? persistenceCopy.save : reviewCopy.finalize}
         </PrimaryButton>
       </div>
     </section>

@@ -15,6 +15,7 @@ type Props = {
   onRecovered?: (text: string) => void;
   /** Screen-level block, e.g. while the visit is being processed. */
   disabled?: boolean;
+  recoveryOnly?: boolean;
 };
 
 /** True only when the active recording belongs to exactly this prompt, field answer or visit. */
@@ -49,7 +50,7 @@ function statusText(recording: RecordingSnapshot | null): string {
   }
 }
 
-export function MicControl({ voice, context, label, onRecovered, disabled = false }: Props) {
+export function MicControl({ voice, context, label, onRecovered, disabled = false, recoveryOnly = false }: Props) {
   const state: VoiceCaptureState = useSyncExternalStore(voice.subscribe, voice.getState, voice.getState);
   const reasonId = useId();
   const ours = isSameContext(state.listening, context);
@@ -64,8 +65,9 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   if (active && recording) {
     if (status === 'connecting') {
       action = (
-        <button type="button" className="mic-control-button" disabled aria-label={label}>
-          <Icon name="mic" size={40} />
+        <button type="button" className="mic-control-button mic-control-button--stop" onClick={voice.cancel}>
+          <span className="mic-control-square" aria-hidden="true" />
+          <span>{voiceCopy.cancel}</span>
         </button>
       );
     } else {
@@ -97,6 +99,21 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   }
 
   const recovered = ours ? state.recoveredText : null;
+  const recovery = recovered && (
+    <div className="mic-control-recovered">
+      <p className="mic-control-recovered-title">{voiceCopy.recovered}</p>
+      <p className="mic-control-recovered-text">{recovered}</p>
+      {onRecovered && (
+        <PrimaryButton variant="secondary" disabled={active || disabled} onClick={() => {
+          onRecovered(recovered);
+          voice.clearRecovered();
+        }}>
+          {voiceCopy.recoveredUse}
+        </PrimaryButton>
+      )}
+    </div>
+  );
+  if (recoveryOnly) return recovery || null;
 
   return (
     <div className="mic-control" data-state={status}>
@@ -138,24 +155,7 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
         <p id={reasonId} className="mic-control-reason">{reason}</p>
       )}
 
-      {recovered && (
-        <div className="mic-control-recovered">
-          <p className="mic-control-recovered-title">{voiceCopy.recovered}</p>
-          <p className="mic-control-recovered-text">{recovered}</p>
-          {onRecovered && (
-            <PrimaryButton
-              variant="secondary"
-              disabled={active || disabled}
-              onClick={() => {
-                onRecovered(recovered);
-                voice.clearRecovered();
-              }}
-            >
-              {voiceCopy.recoveredUse}
-            </PrimaryButton>
-          )}
-        </div>
-      )}
+      {recovery}
 
       {ours && state.failures >= 2 && (
         <p className="mic-control-emphasis">{voiceCopy.manualEmphasis}</p>

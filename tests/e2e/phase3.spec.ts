@@ -45,6 +45,13 @@ const h1 = (page: Page, name: string) => page.getByRole('heading', { level: 1, n
 const card = (page: Page, label: string) => page.locator('section.field-card', { has: page.getByRole('heading', { level: 2, name: label, exact: true }) });
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+/** Phase 5 persists drafts and consent; a segment that needs a fresh visit clears only the app's own key. */
+async function freshStart(page: Page) {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.removeItem('asha-sathi:v1'));
+  await page.goto('/');
+}
+
 async function allowConsent(page: Page) {
   await page.locator('button[data-beneficiary-id="P01"]').click();
   await button(page, 'अनुमति दें').click();
@@ -125,13 +132,14 @@ test.describe('Phase 3 guided visit workflow', () => {
     await expect(page.getByText('BP सीमा तक पहुँचा')).toBeVisible();
 
     await tickAllAcknowledgements(page);
-    await button(page, 'पुष्टि करके तैयार करें').click();
-    await expect(h1(page, 'मुलाक़ात की जानकारी तैयार है।')).toBeFocused();
-    await expect(page.getByText('यह जानकारी सिर्फ़ इस ऐप सत्र में रखी गई है।')).toBeVisible();
+    await button(page, 'पुष्टि करके सेव करें').click();
+    // Phase 5: the production receipt is a durable local save; it must never claim ANM verification.
+    await expect(h1(page, 'मुलाक़ात सेव हो गई।')).toBeFocused();
+    await expect(page.getByText('फ़ोन में सेव', { exact: true })).toBeVisible();
     await expect(page.getByText('ANM की समीक्षा के लिए चिह्नित')).toBeVisible();
 
     const text = await page.locator('main').innerText();
-    for (const claim of ['सेव हो गई', 'सत्यापित', 'सिंक हो गई', 'सिंक हुआ', 'सिंक पूरा', 'सफलतापूर्वक सेव']) {
+    for (const claim of ['सत्यापित', 'ANM ने समीक्षा की', 'सफलतापूर्वक सेव']) {
       expect(text, `receipt must not claim "${claim}"`).not.toContain(claim);
     }
   });
@@ -221,11 +229,11 @@ test.describe('Phase 3 guided visit workflow', () => {
 
     await page.getByRole('button', { name: 'ब्लड प्रेशर बदलें', exact: true }).click();
     await expect(h1(page, 'BP दोबारा बोलिए।')).toBeFocused();
-    await expect(button(page, 'पुष्टि करके तैयार करें')).toHaveCount(0);
+    await expect(button(page, 'पुष्टि करके सेव करें')).toHaveCount(0);
     await page.getByLabel('सही जानकारी लिखें', { exact: true }).fill('120 by 80');
     await button(page, 'जानकारी जाँचें').click();
     await expect(h1(page, 'ब्लड प्रेशर')).toBeFocused();
-    await expect(button(page, 'पुष्टि करके तैयार करें')).toHaveCount(0);
+    await expect(button(page, 'पुष्टि करके सेव करें')).toHaveCount(0);
     await answerYes(page);
 
     await expect(h1(page, 'लक्षण और दवा की जाँच')).toBeVisible();
@@ -303,8 +311,8 @@ test.describe('Phase 3 guided visit workflow', () => {
     await expect(h1(page, 'लक्षण और दवा की जाँच')).toBeVisible();
     await button(page, 'आगे बढ़ें — अंतिम जाँच').click();
     await tickAllAcknowledgements(page);
-    await button(page, 'पुष्टि करके तैयार करें').click();
-    await expect(h1(page, 'मुलाक़ात की जानकारी तैयार है।')).toBeVisible();
+    await button(page, 'पुष्टि करके सेव करें').click();
+    await expect(h1(page, 'मुलाक़ात सेव हो गई।')).toBeVisible();
   });
 });
 
@@ -317,7 +325,7 @@ for (const width of [320, 360, 390, 430]) {
       await page.setViewportSize({ width, height: 844 });
 
       // Capture with patient identity visible.
-      await page.goto('/');
+      await freshStart(page);
       await allowConsent(page);
       await expect(page.locator('.patient-header strong').first()).toBeVisible();
       await expect(page.locator('.patient-header strong').first()).toHaveText('सुनीता देवी');
@@ -334,7 +342,7 @@ for (const width of [320, 360, 390, 430]) {
       await expectMinHeight(page.getByRole('group', { name: 'बड़े अंकों का कीपैड' }).getByRole('button', { name: '7', exact: true }), 64, 'keypad digit');
 
       // Confirmation after a fresh sample run.
-      await page.goto('/');
+      await freshStart(page);
       await allowConsent(page);
       await button(page, 'नमूना चलाएँ').click();
       await button(page, 'जानकारी की पुष्टि करें').click();
@@ -345,12 +353,12 @@ for (const width of [320, 360, 390, 430]) {
       await expectMinHeight(button(page, 'नहीं, बदलें'), 56, 'No button');
 
       // Final review with finalize control.
-      await page.goto('/');
+      await freshStart(page);
       await sampleToFinalReview(page);
       await expect(page.locator('.patient-header strong').first()).toBeVisible();
       await expect(page.getByText('सुनीता देवी', { exact: true }).first()).toBeVisible();
       await expectNoHorizontalOverflow(page);
-      await expectMinHeight(button(page, 'पुष्टि करके तैयार करें'), 56, 'finalize button');
+      await expectMinHeight(button(page, 'पुष्टि करके सेव करें'), 56, 'finalize button');
     });
   });
 }
@@ -359,5 +367,5 @@ test('FIXED (4): [S2] final save CTA is disabled while acknowledgements are miss
   await installSpeech(page, 'silent');
   await page.goto('/');
   await sampleToFinalReview(page);
-  await expect(button(page, 'पुष्टि करके तैयार करें')).toBeDisabled();
+  await expect(button(page, 'पुष्टि करके सेव करें')).toBeDisabled();
 });

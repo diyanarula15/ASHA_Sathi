@@ -67,9 +67,12 @@ describe('MicControl idle and start', () => {
     expect(voice.start).toHaveBeenCalledWith({ kind: 'visit_summary' });
   });
 
-  it('shows connecting with a disabled button and no stop control', () => {
-    renderMic(fakeVoice({ listening: visitContext, recording: recording({ status: 'connecting' }) }));
-    expect(screen.getByRole('button', { name: START })).toBeDisabled();
+  it('shows connecting with a cancel control and no stop control', async () => {
+    const user = userEvent.setup();
+    const voice = fakeVoice({ listening: visitContext, recording: recording({ status: 'connecting' }) });
+    renderMic(voice);
+    await user.click(screen.getByRole('button', { name: 'रद्द करें' }));
+    expect(voice.cancel).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent('तैयार हो रहा है…');
     expect(screen.queryByRole('button', { name: 'रोकें' })).not.toBeInTheDocument();
   });

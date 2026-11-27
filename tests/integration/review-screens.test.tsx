@@ -35,7 +35,7 @@ async function reachFinalReview(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('visit review screens', () => {
-  it('finalizes after explicit acknowledgements and shows a session-only receipt', async () => {
+  it('finalizes after explicit acknowledgements and shows a durable saved receipt', async () => {
     const user = userEvent.setup();
     await reachFinalReview(user);
 
@@ -47,13 +47,15 @@ describe('visit review screens', () => {
     await user.click(screen.getByRole('checkbox', { name: 'रिकॉर्ड सही है' }));
     await user.click(screen.getByRole('checkbox', { name: 'लक्षण/दवा जाँच ली' }));
     await user.click(screen.getByRole('checkbox', { name: 'अतिरिक्त जानकारी जाँच ली' }));
-    await user.click(screen.getByRole('button', { name: 'पुष्टि करके तैयार करें' }));
+    await user.click(screen.getByRole('button', { name: 'पुष्टि करके सेव करें' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'मुलाक़ात की जानकारी तैयार है।' })).toBeVisible();
-    expect(screen.getByText('यह जानकारी सिर्फ़ इस ऐप सत्र में रखी गई है। फ़ोन में स्थायी सेव और सिंक अभी उपलब्ध नहीं है।')).toBeVisible();
+    // Phase 5: the production App saves durably, so the receipt reports a local save and a pending demo sync.
+    expect(await screen.findByRole('heading', { level: 1, name: 'मुलाक़ात सेव हो गई।' })).toBeVisible();
+    expect(screen.getByText('फ़ोन में सेव')).toBeVisible();
     expect(screen.getByText('BP सीमा तक पहुँचा')).toBeVisible();
     expect(screen.getByText(/मुलाक़ात ID/)).toBeVisible();
-    expect(screen.queryByText(/सेव हो गई/)).not.toBeInTheDocument();
+    // Online here, so the demo sync may already have run; ANM review is never claimed.
+    expect(screen.queryByText(/ANM ने समीक्षा की/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'आज की सूची पर जाएँ' })).toBeEnabled();
   });
 
@@ -64,12 +66,12 @@ describe('visit review screens', () => {
     await user.click(screen.getByRole('checkbox', { name: 'पहचान सही है' }));
     await user.click(screen.getByRole('checkbox', { name: 'रिकॉर्ड सही है' }));
     await user.click(screen.getByRole('checkbox', { name: 'लक्षण/दवा जाँच ली' }));
-    const finalize = screen.getByRole('button', { name: 'पुष्टि करके तैयार करें' });
+    const finalize = screen.getByRole('button', { name: 'पुष्टि करके सेव करें' });
     expect(finalize).toBeDisabled();
     const describedBy = finalize.getAttribute('aria-describedby');
     expect(describedBy).toBeTruthy();
     expect(document.getElementById(describedBy!)).toHaveTextContent('अतिरिक्त जानकारी जाँच लेने की पुष्टि बाकी है।');
-    expect(screen.queryByRole('heading', { level: 1, name: 'मुलाक़ात की जानकारी तैयार है।' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'मुलाक़ात सेव हो गई।' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'अंतिम जाँच' })).toBeVisible();
   });
 });

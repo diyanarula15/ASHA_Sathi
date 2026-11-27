@@ -13,6 +13,7 @@ export const voiceCopy = {
   listening: 'सुन रहे हैं…',
   processing: 'जानकारी तैयार हो रही है…',
   stop: 'रोकें',
+  cancel: 'रद्द करें',
   soundOn: '● आवाज़ आ रही है',
   soundOff: '○ आवाज़ नहीं आ रही',
   recovered: 'पूरा नहीं सुना गया — जाँचकर लिखें',

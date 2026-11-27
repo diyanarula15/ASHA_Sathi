@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { confirmationHi as copy } from '../../i18n/confirmation';
@@ -28,11 +28,13 @@ export function CorrectionScreen(props: Props) {
   return <CorrectionEditor key={`${snapshot.context.sessionId}:${snapshot.editingField}`} {...props} field={snapshot.editingField} />;
 }
 
-function CorrectionEditor({ snapshot, controller, field, voice }: Props & { field: RequiredField }) {
+function CorrectionEditor({ snapshot, controller, field, voice, synthesis }: Props & { field: RequiredField }) {
   const [text, setText] = useState('');
+  const [editingRecovered, setEditingRecovered] = useState(false);
   const [date, setDate] = useState('');
   const [dateError, setDateError] = useState(false);
   const typedRef = useRef<HTMLInputElement>(null);
+  const lastPrompt = useRef<string | null>(null);
   const engine = snapshot.engine!;
   const request = engine.activeParseRequest;
   const origin: TargetedParseOrigin | null = request?.kind === 'targeted' && request.origin.field === field ? request.origin : null;
@@ -40,8 +42,35 @@ function CorrectionEditor({ snapshot, controller, field, voice }: Props & { fiel
   const manual = snapshot.phase === 'manual_field_entry';
   const value = engine.visit[field];
   const title = field === 'bp'
-    ? value.state === 'missing' ? copy.missingBP : copy.invalidBP
+    ? value.state === 'missing' && !snapshot.rejectedConfirmation ? copy.missingBP : copy.invalidBP
     : field === 'monthsPregnant' ? copy.missingMonths : copy.missingDate;
+  const speak = voice?.speak ?? synthesis?.speak;
+  const cancel = voice?.cancel ?? synthesis?.cancel;
+  const sessionId = snapshot.context?.sessionId;
+  const promptId = origin?.requestId;
+  const replay = useCallback(() => {
+    if (!speak || !sessionId || document.hidden) return;
+    void speak({ sessionId, language: 'hi-IN', text: title }).catch(() => {
+      // The written question and every answer control remain available.
+    });
+  }, [speak, sessionId, title]);
+
+  useEffect(() => {
+    if (!promptId || busy || manual || !speak) return;
+    let current = true;
+    queueMicrotask(() => {
+      if (!current || document.hidden || lastPrompt.current === promptId) return;
+      lastPrompt.current = promptId;
+      replay();
+    });
+    const onHide = () => { if (document.hidden) cancel?.(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      current = false;
+      cancel?.();
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [promptId, busy, manual, speak, replay, cancel]);
   const placeholder = field === 'bp' ? copy.bpPlaceholder : field === 'monthsPregnant' ? copy.monthsPlaceholder : copy.datePlaceholder;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -58,6 +87,7 @@ function CorrectionEditor({ snapshot, controller, field, voice }: Props & { fiel
     <section className="correction-screen" aria-labelledby="correction-title">
       <p className="eyebrow">{copy.step}</p>
       <h1 id="correction-title" tabIndex={-1}>{title}</h1>
+      {speak && !manual && <PrimaryButton variant="secondary" disabled={busy} onClick={replay}>{copy.replay}</PrimaryButton>}
       <p className="small muted">{manual ? copy.keypadMode : copy.inputMode}</p>
       {value.state === 'ambiguous' && <p className="correction-error" role="alert"><Icon name="alert" />{copy.ambiguous}</p>}
       {(value.state === 'invalid' || snapshot.error === 'INVALID_CORRECTION') && (
@@ -68,7 +98,14 @@ function CorrectionEditor({ snapshot, controller, field, voice }: Props & { fiel
         <summary>{copy.evidence}</summary>
         {value.evidence.map((item, index) => <p key={`${index}:${item}`}>{item}</p>)}
       </details>}
-      {manual ? <>
+      {voice && origin && (
+        <MicControl voice={voice} context={{ kind: 'field_answer', origin }} label={voiceCopy.labels.correction}
+          disabled={busy} recoveryOnly={manual} onRecovered={(recovered) => {
+            setText(recovered);
+            setEditingRecovered(true);
+          }} />
+      )}
+      {manual && <>
         <p className="correction-help">{copy.fallback}</p>
         {field === 'followUpDate' ? <form className="date-correction" onSubmit={submitDate} noValidate>
           <label htmlFor="follow-up-date">{copy.date}</label>
@@ -79,22 +116,16 @@ function CorrectionEditor({ snapshot, controller, field, voice }: Props & { fiel
           <PrimaryButton type="submit" disabled={busy}>{copy.dateSubmit}</PrimaryButton>
         </form> : <NumericKeypad field={field} disabled={busy}
           onSubmit={(answer) => { if (origin) void controller.submitCorrection(answer, 'keypad', origin); }} />}
-      </> : <>
-        {voice && origin && (
-          <MicControl
-            voice={voice}
-            context={{ kind: 'field_answer', origin }}
-            label={voiceCopy.labels.correction}
-            disabled={busy}
-            onRecovered={(recovered) => setText(recovered)}
-          />
-        )}
+      </>}
+      {(!manual || editingRecovered) && (
         <form className="typed-correction" onSubmit={submit} noValidate>
           <label htmlFor="targeted-answer">{copy.correctionText}</label>
           <input ref={typedRef} id="targeted-answer" type="text" value={text} placeholder={placeholder} disabled={busy}
             onChange={(event) => setText(event.target.value)} />
           <PrimaryButton type="submit" disabled={busy}>{copy.submitCorrection}</PrimaryButton>
         </form>
+      )}
+      {!manual && <>
         <PrimaryButton variant="secondary" disabled={busy}
           onClick={() => { if (snapshot.context) controller.useManualControl(snapshot.context); }}>
           {field === 'followUpDate' ? copy.dateManual : copy.manual}

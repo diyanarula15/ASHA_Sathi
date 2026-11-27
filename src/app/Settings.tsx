@@ -3,11 +3,14 @@ import { EmptyState } from '../components/EmptyState';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { StatusLabel } from '../components/StatusLabel';
 import { en, hi } from '../i18n';
+import { persistenceCopy } from '../i18n/persistence';
 
 export type ConsentStatus = 'unknown' | 'granted' | 'declined';
 
 type SettingsProps = {
   simulatedOffline: boolean;
+  pendingSync?: number;
+  settingsWriteFailed?: boolean;
   onToggleOffline: () => void;
   capabilities: SpeechCapabilities;
   consent: ConsentStatus;
@@ -17,7 +20,7 @@ type SettingsProps = {
 };
 
 export function Settings({
-  simulatedOffline, onToggleOffline, capabilities, consent, onRevoke, onAnm, onReset,
+  simulatedOffline, pendingSync, settingsWriteFailed, onToggleOffline, capabilities, consent, onRevoke, onAnm, onReset,
 }: SettingsProps) {
   return (
     <>
@@ -43,7 +46,9 @@ export function Settings({
           </span>
           <strong>{simulatedOffline ? hi.on : hi.off}</strong>
         </button>
-        <p className="muted">{hi.simulationHelp}</p>
+        <p className="muted">{pendingSync === undefined ? hi.simulationMemoryHelp : hi.simulationHelp}</p>
+        {pendingSync !== undefined && <p role="status">{persistenceCopy.pendingSyncCount} <strong>{pendingSync}</strong></p>}
+        {settingsWriteFailed && <p className="capture-error" role="alert">{persistenceCopy.offlineWriteFailed}</p>}
       </section>
 
       <section className="settings-section">
@@ -76,7 +81,7 @@ export function Settings({
         <PrimaryButton variant="secondary" onClick={onAnm}>{hi.anmSwitch}</PrimaryButton>
       </section>
 
-      <EmptyState title={hi.limitations} description={hi.limitationsHelp} />
+      <EmptyState title={hi.limitations} description={pendingSync === undefined ? hi.limitationsMemoryHelp : hi.limitationsHelp} />
       <PrimaryButton variant="danger" onClick={onReset}>{hi.reset}</PrimaryButton>
     </>
   );

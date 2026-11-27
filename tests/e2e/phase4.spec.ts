@@ -193,8 +193,8 @@ test.describe('Phase 4 live browser voice (independent QA)', () => {
     for (const name of ['पहचान सही है', 'रिकॉर्ड सही है', 'लक्षण/दवा जाँच ली', 'अतिरिक्त जानकारी जाँच ली']) {
       await checkbox(page, name).check();
     }
-    await button(page, 'पुष्टि करके तैयार करें').click();
-    await expect(page.getByText('यह जानकारी सिर्फ़ इस ऐप सत्र में रखी गई है', { exact: false })).toBeVisible();
+    await button(page, 'पुष्टि करके सेव करें').click();
+    await expect(h1(page, 'मुलाक़ात सेव हो गई।')).toBeVisible();
   });
 
   test('B: natural pauses: two browser runs are joined once into one transcript', async ({ page }) => {
@@ -378,7 +378,9 @@ test.describe('Phase 4 live browser voice (independent QA)', () => {
     }
   });
 
-  test('M: no transcript or audio is persisted to storage, IndexedDB or the console during a spoken visit', async ({ page }) => {
+  // Phase 5 persists the working draft (incl. transcript and evidence) for recovery, inside the app's own key only.
+  // Audio, IndexedDB, other keys and the console must stay free of it.
+  test('M: no audio is persisted; transcript text exists only in the app-owned draft key, never IndexedDB or the console', async ({ page }) => {
     const logs: string[] = [];
     page.on('console', (message) => logs.push(message.text()));
     await installVoiceFakes(page);
@@ -387,11 +389,14 @@ test.describe('Phase 4 live browser voice (independent QA)', () => {
     await speakAndStop(page, 'बोलना शुरू करें', PRIMARY);
     await expect(h1(page, 'निकाली गई जानकारी')).toBeVisible();
     const persisted = await page.evaluate(async () => {
-      const stores = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
+      const others = Object.keys(localStorage).filter((key) => key !== 'asha-sathi:v1');
+      const stores = others.map((key) => localStorage.getItem(key) ?? '').join('') + JSON.stringify({ ...sessionStorage });
+      const own = localStorage.getItem('asha-sathi:v1') ?? '';
       const databases = indexedDB.databases ? await indexedDB.databases() : [];
-      return { stores, databases: databases.length };
+      return { stores, own, databases: databases.length };
     });
     expect(persisted.stores).not.toContain('Saat mahine');
+    expect(persisted.own).not.toMatch(/audio|blob|data:audio|webm|wav/i);
     expect(persisted.databases).toBe(0);
     expect(logs.join('\n')).not.toContain('Saat mahine');
   });

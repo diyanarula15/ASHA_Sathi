@@ -27,6 +27,7 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [playbackUnavailable, setPlaybackUnavailable] = useState(false);
   const [responding, setResponding] = useState(false);
+  const [typedAnswer, setTypedAnswer] = useState<{ promptId: string; text: string } | null>(null);
 
   let words = '';
   let display = '';
@@ -47,7 +48,7 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
   const sessionId = prompt?.sessionId;
 
   const replay = useCallback(() => {
-    if (!sessionId || !words) return;
+    if (!sessionId || !words || document.hidden) return;
     const generation = ++playbackGeneration.current;
     setPlaybackUnavailable(false);
     provider.speak({ sessionId, language: 'hi-IN', text: words }).catch((error: unknown) => {
@@ -110,7 +111,19 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
         </PrimaryButton>
       </div>
       {voice && (
-        <MicControl voice={voice} context={{ kind: 'confirmation', prompt }} label={voiceCopy.labels.confirmation} disabled={responding} />
+        <MicControl voice={voice} context={{ kind: 'confirmation', prompt }} label={voiceCopy.labels.confirmation}
+          disabled={responding} onRecovered={(text) => setTypedAnswer({ promptId: prompt.promptId, text })} />
+      )}
+      {typedAnswer?.promptId === prompt.promptId && (
+        <form className="typed-correction" onSubmit={(event) => {
+          event.preventDefault();
+          respond(typedAnswer.text);
+        }}>
+          <label htmlFor="typed-confirmation-answer">{copy.typedResponse}</label>
+          <input id="typed-confirmation-answer" type="text" value={typedAnswer.text} disabled={responding}
+            onChange={(event) => setTypedAnswer({ promptId: prompt.promptId, text: event.target.value })} />
+          <PrimaryButton type="submit" disabled={responding}>{copy.submitTypedResponse}</PrimaryButton>
+        </form>
       )}
     </section>
   );

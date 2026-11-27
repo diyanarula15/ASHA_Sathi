@@ -8,6 +8,8 @@ export const confirmationHi = {
   correct: 'हाँ, सही है',
   change: 'नहीं, बदलें',
   replay: 'फिर सुनें',
+  typedResponse: 'अपना जवाब लिखें',
+  submitTypedResponse: 'जवाब दें',
   question: 'क्या यह सही है?',
   bpQuestion: (words: string) => `BP ${words}। सही है?`,
   otherQuestion: (words: string) => `${words}। क्या यह सही है?`,

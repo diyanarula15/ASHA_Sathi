@@ -1,26 +1,57 @@
+import { useEffect } from 'react';
 import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { ReviewFlag } from '../../components/ReviewFlag';
 import { isISODate } from '../../domain/date';
+import type { Visit } from '../../domain/types';
 import { formatDate, hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
+import { formatSavedTime, persistenceCopy } from '../../i18n/persistence';
 import { reviewCopy } from '../../i18n/review';
+import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
+import type { SyncState } from '../../services/sync';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
+import { VisitSyncStatus } from './VisitHistory';
 import '../../styles/review.css';
 
-type SessionReceiptProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController; onReturn: () => void };
+type SessionReceiptProps = {
+  snapshot: VisitWorkflowSnapshot;
+  controller: VisitController;
+  currentVisit?: Visit;
+  synthesis?: SpeechSynthesisProvider;
+  sync?: SyncState;
+  canSync?: boolean;
+  onRetry?: () => void;
+  onDetails?: (id: string) => void;
+  onReturn: () => void;
+};
 
-/** Session-only confirmation; it deliberately claims no durable save, sync or verification. */
-export function SessionReceipt({ snapshot, onReturn }: SessionReceiptProps) {
+export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSync, onRetry, onDetails, onReturn }: SessionReceiptProps) {
   const { receipt, beneficiary } = snapshot;
-  if (!receipt) return null;
-  const visit = receipt.visit;
+  const durable = receipt?.storage === 'localStorage';
+  const visit = durable ? currentVisit : receipt?.visit;
+  const announcementSession = durable && visit ? receipt.sessionId : null;
+  useEffect(() => {
+    if (!announcementSession || !synthesis) return;
+    let cancelled = false;
+    // Defer playback so a setup immediately cleaned up by Strict Mode cannot speak.
+    queueMicrotask(() => {
+      if (!cancelled && !document.hidden) void synthesis.speak({
+        sessionId: announcementSession, language: 'hi-IN', text: persistenceCopy.saved,
+      }).catch(() => {});
+    });
+    return () => { cancelled = true; synthesis.cancel(); };
+  }, [announcementSession, synthesis]);
+  if (!visit) return null;
   const followUp = visit.followUpDate.value;
   return (
     <section className="review-screen session-receipt" aria-labelledby="receipt-title">
-      <p className="eyebrow">{reviewCopy.receiptStep}</p>
-      <h1 id="receipt-title" tabIndex={-1}>{reviewCopy.receiptHeading}</h1>
-      <p className="receipt-notice" role="status"><Icon name="check" /><span>{reviewCopy.sessionOnly}</span></p>
+      {durable ? <div className="receipt-notice" role="status"><Icon name="check" /><h1 id="receipt-title" tabIndex={-1}>{persistenceCopy.saved}</h1></div>
+        : <>
+          <p className="eyebrow">{reviewCopy.receiptStep}</p>
+          <h1 id="receipt-title" tabIndex={-1}>{reviewCopy.receiptHeading}</h1>
+          <p className="receipt-notice" role="status"><Icon name="check" /><span>{reviewCopy.sessionOnly}</span></p>
+        </>}
 
       <section className="review-identity" aria-labelledby="receipt-patient-title">
         <h2 id="receipt-patient-title">{reviewCopy.patientHeading}</h2>
@@ -31,8 +62,10 @@ export function SessionReceipt({ snapshot, onReturn }: SessionReceiptProps) {
           <p className="small">{hi.anc} · ANC-{beneficiary.ancStage}</p>
         </> : <p>{visit.beneficiaryId}</p>}
         <p className="small">{reviewCopy.visitId}: <span className="patient-code">{visit.id}</span></p>
+        {visit.savedAt && <p className="small">{persistenceCopy.savedAt} <time dateTime={visit.savedAt}>{formatSavedTime(visit.savedAt)}</time></p>}
       </section>
 
+      {durable && sync && onRetry && <VisitSyncStatus visit={visit} sync={sync} canSync={Boolean(canSync)} onRetry={onRetry} />}
       <dl className="receipt-facts">
         <div>
           <dt>{captureCopy.labels.bp}</dt>
@@ -53,6 +86,7 @@ export function SessionReceipt({ snapshot, onReturn }: SessionReceiptProps) {
 
       <div className="button-stack">
         <PrimaryButton onClick={onReturn}>{reviewCopy.returnToday}</PrimaryButton>
+        {durable && onDetails && <PrimaryButton variant="secondary" onClick={() => onDetails(visit.id)}>{persistenceCopy.openDetails}</PrimaryButton>}
       </div>
     </section>
   );

@@ -9,6 +9,7 @@ import type {
 } from '../../domain/engineContracts';
 import type { Beneficiary, Field, Source, Visit } from '../../domain/types';
 import type { ReviewEvaluation } from '../../domain/rules';
+import type { LocalVisitRepository } from '../../services/persistence/contracts';
 
 export type VisitWorkflowPhase =
   | 'idle' | 'consent_required' | 'ready' | 'processing' | 'extracted'
@@ -28,20 +29,20 @@ export type SessionReceipt = Readonly<{
   visit: Visit;
   sessionId: string;
   finalizedAt: string;
-  storage: 'memory';
+  storage: 'memory' | 'localStorage';
 }>;
 
 export type RepositoryResult =
   | { ok: true; receipt: SessionReceipt; duplicate: boolean }
   | { ok: false; code: string };
 
-/** Phase 5 replaces this boundary; Phase 3 changes no saved/sync/verification status. */
+/** The memory adapter retains its session-only behavior for isolated workflow tests. */
 export interface TemporaryVisitRepository {
   accept(candidate: FinalizationCandidate): Promise<RepositoryResult>;
   get(id: string): SessionReceipt | null;
   count(): number;
   clear(): void;
-  /** Removes one draft's record; used when a finalization is superseded while in flight. */
+  /** The memory adapter removes its temporary record. The durable adapter discards only an unfinished draft. */
   discard(draftId: string): void;
 }
 
@@ -56,6 +57,9 @@ export type WorkflowErrorCode =
   | 'EMPTY_INPUT' | 'NO_INFORMATION' | 'PARSE_FAILED' | 'INVALID_CORRECTION'
   | 'OPTIONAL_UNRESOLVED' | 'FINALIZATION_BLOCKED' | 'REPOSITORY_FAILED';
 
+export type WorkflowPersistenceError =
+  | 'DRAFT_WRITE_FAILED' | 'CONSENT_WRITE_FAILED' | 'DISCARD_FAILED' | 'RESET_FAILED';
+
 export type VisitWorkflowSnapshot = Readonly<{
   phase: VisitWorkflowPhase;
   beneficiary: Beneficiary | null;
@@ -69,6 +73,7 @@ export type VisitWorkflowSnapshot = Readonly<{
   correctionAttempts: Readonly<Record<RequiredField, number>>;
   rejectedConfirmation: boolean;
   error: WorkflowErrorCode | null;
+  persistenceError: WorkflowPersistenceError | null;
   review: ReviewEvaluation | null;
   summary: RecordStatusSummary | null;
   eligibility: SaveEligibility;
@@ -80,6 +85,8 @@ export type VisitControllerDependencies = {
   createId?: () => string;
   parser?: VisitParserPort;
   repository?: TemporaryVisitRepository;
+  /** The authoritative local repository, including its recovered draft and consent. */
+  persistence?: LocalVisitRepository;
   /** Invoked on navigation, revoke, reset and discard; Phase 4 also stops capture here. */
   cancelSpeech?: () => void;
 };
@@ -89,13 +96,16 @@ export interface VisitController {
   subscribe(listener: () => void): () => void;
   start(beneficiary: Beneficiary, consent?: VoiceConsent): boolean;
   consent(decision: 'granted' | 'declined', context: VisitSessionContext): boolean;
-  revokeConsent(): void;
+  revokeConsent(): boolean;
+  retryPersistence(): boolean;
   setTranscriptInput(text: string, context: VisitSessionContext): boolean;
   submitTranscript(text: string, source: 'typed' | 'sample' | 'browser', context: VisitSessionContext): Promise<void>;
   continue(context: VisitSessionContext): boolean;
   confirm(event: ConfirmationEvent): boolean;
   editField(field: ClinicalField, context: VisitSessionContext): boolean;
   useManualControl(context: VisitSessionContext): boolean;
+  /** Counts one unsuccessful logical recording for the active targeted correction. */
+  failVoiceCorrection(origin: TargetedParseOrigin): boolean;
   /** 'browser' (a finalized spoken answer) requires granted recording consent, like submitTranscript. */
   submitCorrection(text: string, source: 'typed' | 'keypad' | 'browser', origin: TargetedParseOrigin): Promise<void>;
   /** Direct future-form boundary, still validated/versioned by the authoritative domain. */
@@ -108,7 +118,7 @@ export interface VisitController {
   finalize(context: VisitSessionContext): Promise<void>;
   returnToCapture(context: VisitSessionContext): boolean;
   suspend(): void;
-  discard(): void;
-  reset(): void;
+  discard(): boolean;
+  reset(): boolean;
   closeReceipt(): boolean;
 }
