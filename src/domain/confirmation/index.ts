@@ -284,6 +284,9 @@ export function replaceFieldCandidate<K extends ClinicalField>(
     confirmationReceipts: receipts,
     activePrompt: state.activePrompt?.field === field ? null : state.activePrompt,
     acknowledgement: null,
+    // A full transcript captured before this edit may no longer replace the
+    // record. Targeted requests retain their existing version-stale rejection.
+    activeParseRequest: state.activeParseRequest?.kind === 'full' ? null : state.activeParseRequest,
   });
 }
 
@@ -409,7 +412,9 @@ function mergeOptionalTargetCandidate<K extends ClinicalField>(
   candidate: Field<ClinicalValues[K]>,
 ): Field<ClinicalValues[K]> {
   if (!isOptionalField(field)) return candidate;
-  const current = state.visit[field];
+  const current = state.visit[field] as Field<ClinicalValues[K]>;
+  // An answer that reports nothing about this field must not erase findings already reported.
+  if (current.findings?.length && !candidate.findings?.length) return { ...current, confirmedVersion: null, confirmedAt: null };
   if (!current.findings?.length || !candidate.findings?.length) return candidate;
   const findings = mergeFindings([...current.findings, ...candidate.findings]);
   const summary = summarizeFindings(findings);
@@ -437,7 +442,10 @@ export function applyTargetedParseResult<K extends ClinicalField>(state: EngineS
 
 export function updateNotes(state: EngineState, notes: string, transcript = state.visit.transcript): EngineState {
   if (notes === state.visit.notes && transcript === state.visit.transcript) return state;
-  return freezeClone({ ...state, visit: { ...state.visit, notes, transcript }, acknowledgement: null });
+  return freezeClone({
+    ...state, visit: { ...state.visit, notes, transcript }, acknowledgement: null,
+    activeParseRequest: state.activeParseRequest?.kind === 'full' ? null : state.activeParseRequest,
+  });
 }
 
 export function interpretConfirmationResponse(text: string): 'yes' | 'no' | 'ambiguous' | 'none' {

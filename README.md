@@ -2,7 +2,7 @@
 
 Hindi-first ANC documentation prototype using **fictional beneficiaries only**. The repository contains the Phase 0/1 application foundation and the Phase 2 deterministic domain engine, including the Phase 2 corrective pass (contextual optional findings, coordinated medicines, parse-result origin binding), following the five v1.2 specifications in [docs](docs/01_TECHNICAL_REQUIREMENTS.md).
 
-The running application remains a foundation UI. The domain engine is not connected to a guided capture/confirmation flow yet. Live recording, completed-visit persistence, synchronization, functional ANM verification and the monthly claim screen remain later-phase work.
+Phase 3 connects the engine to a guided visit workflow: select a beneficiary → consent → labelled sample or typed transcript → extracted candidates → one-at-a-time BP / months / follow-up confirmation with Hindi read-back (written prompt always shown) → missing/invalid field questions, keypad and date control → optional-finding review and clarification → final review with demo ANM flags and four explicit acknowledgements → finalization into an **in-memory, current-session-only** repository → receipt. Live recording, durable saving, synchronization, functional ANM verification and the monthly claim screen remain later-phase work.
 
 ## Run locally
 
@@ -22,7 +22,7 @@ npm run typecheck
 npm run lint
 npm run test              # Node unit tests and Phase 2 domain integration tests
 npm run test:domain       # Only the Phase 2 domain integration tests and benchmark
-npm run test:integration  # Existing foundation UI integration tests
+npm run test:integration  # UI integration tests (foundation, review screens, Phase 3 QA)
 npm run build             # Strict typecheck followed by static build into dist/
 npm run preview           # Production preview on localhost:4173
 ```
@@ -42,7 +42,13 @@ The engine depends on neither React nor browser speech, synthesis, storage or ne
 - `src/domain/claims/`: pure `selectMonthlyClaims` projection by ANC stage and ISO calendar month, unique saved visits, separate queue/pending/verified counts and blank amounts. This does not implement saving, synchronization, payment or a claim UI.
 - `src/domain/process.ts`: composition helpers `processTranscript`, `processTargetedAnswer` and `prepareRecordFinalization`.
 
-## Consumption by the Phase 3 controller
+## Phase 3 visit workflow
+
+`src/features/visit-workflow/controller.ts` (`createVisitController`) is the single owner of workflow state: phase, selected beneficiary, engine state, session ID, input mode, transcript, editing field, correction attempts, review result, record status summary, save eligibility and receipt. Screens subscribe with `useSyncExternalStore` and call controller actions bound to a `VisitSessionContext` (draft, beneficiary, session); they never compute flags, eligibility or confirmation. Every async step carries a generation ticket plus the domain parse origin, so results arriving after an edit, a newer submit, cancel, discard, reset or a patient switch are dropped. A rejected read-back or failed correction counts toward FR-09; the second moves to keypad/date entry. Finalization goes through `prepareRecordFinalization` and `TemporaryVisitRepository` (one record per draft ID, `discard(draftId)` for an abandoned in-flight finalize).
+
+Screens: `features/capture/Capture` (S02 consent via `ConsentSheet`, S03), `visit-review/ExtractedReview` (S04), `confirmation/ConfirmationScreen` (S05), `confirmation/CorrectionScreen` + `NumericKeypad` (S06), `visit-review/OptionalReview` + `FinalReview` (S07), `visit-review/SessionReceipt` (S08 foundation). Report: `qa/phase-03-report.md`.
+
+## Engine consumption contract (used by the controller)
 
 1. Select the beneficiary by immutable ID, create its working draft, and call `initializeEngine(draft, sessionId)` with a fresh session ID.
 2. Pass only finalized or explicitly submitted text to `processTranscript(state, text, source)`. It begins a parse request, binds the result to it and returns `outcome`/`reason`. For asynchronous capture, call `beginParseRequest` (or `beginTargetedParseRequest`) when capture starts, pass its `origin` into the parser, and apply with `tryApplyParseResult` / `tryApplyTargetedParseResult`; a result for another draft, patient, session, superseded or cancelled request, or a changed field version is rejected with no mutation. Use `cancelParseRequest` on cancel, and a fresh unique session ID for every engine (request IDs are deterministic within a session). Display actual candidate states, evidence, unresolved details and the explicitly provisional review result.
@@ -64,8 +70,8 @@ Generated QA reports, browser evidence, screenshots and benchmark results live l
 
 ## Browser and prototype limits
 
-Browser Web Speech API is the only planned live STT path. Main-app recording and sample processing remain unavailable until their workflow phases. API presence does not establish `hi-IN`, permission or vendor connectivity; browser recognition may need internet and vendor-side audio processing. The app never stores audio.
+Browser Web Speech API is the only planned live STT path. Main-app live recording remains unavailable until Phase 4 (the mic control is disabled and says so); sample and typed input go through the real parser. API presence does not establish `hi-IN`, permission or vendor connectivity; browser recognition may need internet and vendor-side audio processing. The app never stores audio.
 
 The earlier isolated desktop localhost probe found speech APIs and a Hindi voice; physical Android recognition remains unverified, and audible Hindi TTS was not tested. The manual `/speech-spike.html` remains separate from the application and requires its own consent and explicit Start. Use fictional utterances only.
 
-Working drafts, consent and settings remain in memory and clear on reload. Actual browser network state is distinct from the offline simulation setting. No service worker, offline launch/reload, real government submission, authentication, payment or clinical decision-making is implemented. Core Hindi fonts use local system fallbacks without external font requests. This prototype is unsuitable for real patient records or clinical care.
+Working drafts, consent, settings and Phase 3 finalized records remain in memory and clear on reload; nothing is marked saved, queued, synced or verified. Actual browser network state is distinct from the offline simulation setting. No service worker, offline launch/reload, real government submission, authentication, payment or clinical decision-making is implemented. Core Hindi fonts use local system fallbacks without external font requests. This prototype is unsuitable for real patient records or clinical care.

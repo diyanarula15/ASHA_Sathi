@@ -13,10 +13,11 @@ type SettingsProps = {
   consent: ConsentStatus;
   onRevoke: () => void;
   onAnm: () => void;
+  onReset: () => void;
 };
 
 export function Settings({
-  simulatedOffline, onToggleOffline, capabilities, consent, onRevoke, onAnm,
+  simulatedOffline, onToggleOffline, capabilities, consent, onRevoke, onAnm, onReset,
 }: SettingsProps) {
   return (
     <>
@@ -76,6 +77,7 @@ export function Settings({
       </section>
 
       <EmptyState title={hi.limitations} description={hi.limitationsHelp} />
+      <PrimaryButton variant="danger" onClick={onReset}>{hi.reset}</PrimaryButton>
     </>
   );
 }

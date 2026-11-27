@@ -1,0 +1,124 @@
+import type { FindingContext, FindingStatus, Source } from '../domain/types';
+
+export const captureCopy = {
+  captureStep: 'चरण 1 / 3 · जानकारी लिखें',
+  extractionStep: 'चरण 1 / 3 · जानकारी देखें',
+  captureHeading: 'मुलाक़ात की जानकारी',
+  extractedHeading: 'निकाली गई जानकारी',
+  capturePrompt: 'बोलिए, जैसे ANM को बताती हैं।',
+  microphone: 'बोलना शुरू करें',
+  liveUnavailable: 'लाइव आवाज़ अभी उपलब्ध नहीं है',
+  availableInputs: 'अभी नमूने या लिखी हुई जानकारी से आगे बढ़ें।',
+  consentAvailableInputs: 'लाइव रिकॉर्डिंग अभी उपलब्ध नहीं है। नमूना और लिखकर भरना दोनों इस्तेमाल कर सकती हैं।',
+  transcriptLabel: 'मुलाक़ात का विवरण लिखें',
+  transcriptPlaceholder: 'केवल काल्पनिक जानकारी लिखें…',
+  typed: 'लिखकर भरें',
+  sample: 'नमूना चलाएँ',
+  submit: 'जानकारी तैयार करें',
+  processing: 'जानकारी तैयार हो रही है…',
+  oneByOne: 'एक-एक जानकारी भरें',
+  inputMode: 'इनपुट',
+  inputHelp: 'हिंदी, रोमन हिंदी या दोनों में लिख सकती हैं।',
+  submitHelp: 'लिखने के बाद ‘जानकारी तैयार करें’ दबाएँ।',
+  candidateHelp: 'यह अभी निकाली गई जानकारी है। हर ज़रूरी संख्या और तारीख़ की पुष्टि करें।',
+  continue: 'जानकारी की पुष्टि करें',
+  changeTranscript: 'लिखे हुए विवरण पर लौटें',
+  sourceText: 'स्रोत देखें',
+  transcriptSource: 'मूल विवरण देखें',
+  edit: 'बदलें',
+  unknown: 'नहीं बताया गया',
+  legacyAbsence: 'न होने की बात स्पष्ट रूप से बताई गई',
+  noSymptoms: 'कोई लक्षण नहीं हैं',
+  noMedicines: 'कोई दवा नहीं दी गई',
+  notesRead: 'अतिरिक्त जानकारी पढ़ें',
+  labels: {
+    bp: 'ब्लड प्रेशर',
+    monthsPregnant: 'गर्भावस्था',
+    followUpDate: 'अगली मुलाक़ात',
+    symptoms: 'लक्षण',
+    medicinesGiven: 'दी गई दवाइयाँ',
+    notes: 'अतिरिक्त जानकारी',
+  },
+  englishLabels: {
+    bp: 'Blood pressure',
+    monthsPregnant: 'Pregnancy duration',
+    followUpDate: 'Follow-up date',
+    symptoms: 'Symptoms',
+    medicinesGiven: 'Medicines administered',
+    notes: 'Additional notes',
+  },
+  months: 'महीने',
+  findingLabels: {
+    swelling: 'सूजन',
+    fever: 'बुखार',
+    headache: 'सिर दर्द',
+    bleeding: 'खून आना',
+    blurred_vision: 'धुंधला दिखना',
+    IFA: 'IFA',
+    TT: 'TT',
+    all_symptoms_absent: 'सभी लक्षण',
+    all_medicines_absent: 'सभी दवाइयाँ',
+  } as Readonly<Record<string, string>>,
+  errors: {
+    EMPTY_INPUT: 'पहले मुलाक़ात का विवरण लिखें या नमूना चलाएँ।',
+    NO_INFORMATION: 'जानकारी समझ नहीं आई। फिर कोशिश करें।',
+    PARSE_FAILED: 'जानकारी तैयार नहीं हो पाई। फिर कोशिश करें।',
+    INVALID_CORRECTION: 'जानकारी दोबारा जाँचें और सही मान भरें।',
+    OPTIONAL_UNRESOLVED: 'स्पष्ट न हुई जानकारी पहले देखें।',
+    FINALIZATION_BLOCKED: 'ज़रूरी जानकारी की पुष्टि बाकी है।',
+    REPOSITORY_FAILED: 'जानकारी तैयार नहीं हो पाई। फिर कोशिश करें।',
+  },
+} as const;
+
+export const inputModeLabels: Readonly<Record<Source, string>> = {
+  typed: 'लिखकर भरें',
+  sample: 'नमूना',
+  keypad: 'अंकों से भरा',
+  browser: 'ब्राउज़र से आया पाठ',
+};
+
+export const symptomStatusLabels: Readonly<Record<FindingStatus, string>> = {
+  present: 'मौजूद बताया गया',
+  absent: 'स्पष्ट रूप से नहीं है',
+  ambiguous: 'स्पष्ट करना बाकी है',
+  not_reported: 'वर्तमान जानकारी नहीं बताई गई',
+  unresolved: 'जानकारी अभी स्पष्ट नहीं है',
+};
+
+export const medicineStatusLabels: Readonly<Record<FindingStatus, string>> = {
+  present: 'दी गई बताई गई',
+  absent: 'स्पष्ट रूप से नहीं दी गई',
+  ambiguous: 'स्पष्ट करना बाकी है',
+  not_reported: 'दी जाने की जानकारी नहीं बताई गई',
+  unresolved: 'जानकारी अभी स्पष्ट नहीं है',
+};
+
+export const findingContextLabels: Readonly<Record<FindingContext, string>> = {
+  reported: '',
+  negated: '',
+  conditional: 'शर्त के साथ कही गई बात',
+  hypothetical: 'संभावना की बात',
+  discussion: 'सिर्फ़ चर्चा हुई',
+  instruction: 'सिर्फ़ निर्देश बताया गया',
+  planned: 'आगे की योजना बताई गई',
+  historical: 'पहले की जानकारी',
+  question: 'सवाल के रूप में कहा गया',
+  uncertain: 'बात निश्चित नहीं है',
+  contradictory: 'अलग-अलग बातें बताई गईं',
+  alternative: 'एक से ज़्यादा विकल्प बताए गए',
+  unspecified: 'स्थिति स्पष्ट नहीं बताई गई',
+  clarified: 'अब स्पष्ट किया गया',
+  acknowledged_unknown: 'अज्ञात रहने की बात स्वीकार की गई',
+};
+
+export function findingLabel(concept: string): string {
+  return captureCopy.findingLabels[concept] ?? concept;
+}
+
+export function editFieldLabel(label: string): string {
+  return `${label} बदलें`;
+}
+
+export function evidenceLabel(label: string): string {
+  return `${label} का स्रोत देखें`;
+}
