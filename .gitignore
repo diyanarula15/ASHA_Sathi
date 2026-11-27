@@ -11,3 +11,15 @@ test-results/
 *.log
 .npm/
 .cache/
+
+# Local agent work, generated QA evidence and test reports
+qa/
+.agents/
+.codex/
+.claude/
+AGENTS.md
+CLAUDE.md
+*.lcov
+junit*.xml
+test-report*.html
+test-report*.json

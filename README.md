@@ -1,8 +1,12 @@
 # ASHA Sathi
 
-Hindi-first, mobile-first ANC documentation prototype using **fictional beneficiaries only**. This repository currently implements the Phase 0/1 application foundation from the five v1.2 specifications in [docs](docs/01_TECHNICAL_REQUIREMENTS.md).
+Hindi-first ANC documentation prototype using **fictional beneficiaries only**. The repository contains the Phase 0/1 application foundation and the Phase 2 deterministic domain engine, following the five v1.2 specifications in [docs](docs/01_TECHNICAL_REQUIREMENTS.md).
 
-Use **Node.js 24 LTS** (tested version **24.11.1**, pinned in `.nvmrc`) and npm 11 or later. No environment variables, API keys, backend or vendor SDKs are needed.
+The running application remains a foundation UI. The domain engine is not connected to a guided capture/confirmation flow yet. Live recording, completed-visit persistence, synchronization, functional ANM verification and the monthly claim screen remain later-phase work.
+
+## Run locally
+
+Use **Node.js 24 LTS** (tested 24.11.1, pinned in `.nvmrc`) and npm 11 or later. No environment variables, API keys, backend or speech SDKs are required.
 
 ```bash
 nvm install
@@ -11,35 +15,56 @@ npm ci
 npm run dev
 ```
 
-Open the printed localhost URL, normally `http://127.0.0.1:5173`. The server binds to localhost; do not use an ordinary LAN HTTP URL for device microphone testing. Production output is static and belongs on HTTPS.
+Open the printed URL, normally `http://127.0.0.1:5173`. Production output is static and requires HTTPS for future microphone use. Ordinary LAN HTTP is not a secure physical-device microphone origin.
 
 ```bash
-npm run build             # Typecheck, then build static assets into dist/
-npm run preview           # Preview production output on localhost:4173
-npm run lint
 npm run typecheck
-npm run test              # Foundation domain and speech unit tests
-npm run test:integration  # Foundation UI integration tests
-npx playwright install chromium  # Once per machine for browser tests
-npm run test:e2e          # Foundation browser tests only; starts the dev server
+npm run lint
+npm run test              # Node unit tests and Phase 2 domain integration tests
+npm run test:domain       # Only the Phase 2 domain integration tests and benchmark
+npm run test:integration  # Existing foundation UI integration tests
+npm run build             # Strict typecheck followed by static build into dist/
+npm run preview           # Production preview on localhost:4173
 ```
 
-The dependency lockfile is included with exact direct package versions. `npm ci` installs that lockfile. Browser tests require a Playwright Chromium download; they do not call a speech vendor. If an existing compatible Chromium is used for local verification, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its executable; normal setup needs no override.
+Foundation browser tests remain available with `npx playwright install chromium` followed by `npm run test:e2e`. Phase 2 does not add or claim future parser/save/sync browser journeys. All direct dependencies and the lockfile are retained; no new runtime dependency was added for the record engine.
 
-## Current implementation boundary
+## Domain engine
 
-Phase 0/1 covers tooling, shared contracts, fictional fixtures, due-list selection, isolated in-memory working drafts, application navigation, consent and capture foundations, and replaceable speech interfaces with deterministic test adapters. The microphone action is unavailable in the main application. A working draft is **not a completed or durably saved visit**, and reloading clears this phase's in-memory state.
+The engine depends on neither React nor browser speech, synthesis, storage or network services. Its input is finalized browser text or explicitly submitted typed/sample text, with a selected working draft, source and ISO visit date. Date arithmetic uses the IST calendar date without machine-local timezone assumptions. Automated tests use 27 November 2026 IST.
 
-Parsing, numeric confirmation, clinical review rules, completed-visit saves, persistent draft recovery, synchronization, functional ANM verification and monthly claim aggregation belong to later phases. Empty destinations describe their current availability. No real government submission, payment calculation, authentication or medical advice exists.
+- `src/domain/language/`: Unicode/digit normalization with original UTF-16 offsets, explicit Hindi/Roman number lexicon, medical aliases and deterministic Hindi read-back. Numeric clinical inputs support 0–250; cardinal composition/read-back also supports years through 9999. Invalid values are not clamped or rounded.
+- `src/domain/parser/parseVisit.ts`: `parseVisit` and `parseTargetedField` return clinical candidates, original evidence spans, ambiguities and residual notes. Parser output contains no identity, ANC stage or workflow state assignments.
+- `src/domain/validation/`: integer BP/month bounds, ordered BP pairs, strict future-or-same-day dates and supported optional facts.
+- `src/domain/confirmation/`: frozen cloned engine state, exact-value/version/session receipts, targeted edits, confirmation-priority selectors, final acknowledgment and structured domain-level save rejection reasons.
+- `src/domain/rules/`: versioned `demo-anc-v1` provisional/final reasons. The BP rule is systolic >=140 **OR** diastolic >=90: the submitted 130/90 sample flags; 120/80 does not. Rules produce review reasons, not diagnoses or a clinical clearance.
+- `src/domain/claims/`: pure `selectMonthlyClaims` projection by ANC stage and ISO calendar month, unique saved visits, separate queue/pending/verified counts and blank amounts. This does not implement saving, synchronization, payment or a claim UI.
+- `src/domain/process.ts`: composition helpers `processTranscript`, `processTargetedAnswer` and `prepareRecordFinalization`.
 
-The automated suites cover foundation acceptance FND-01–21 only. They do not execute or claim the later parser/save/sync journeys E01–E11 from the full testing guide. Tests inject 27 November 2026 in IST; the running due list uses the current IST date. Original root specifications are preserved, with identical copies in `docs/`.
+## Consumption by the Phase 3 controller
 
-## Browser and data limitations
+1. Select the beneficiary by immutable ID, create its working draft, and call `initializeEngine(draft, sessionId)` with a fresh session ID.
+2. Pass only finalized or explicitly submitted text to `processTranscript(state, text, source)`. Display actual candidate states, evidence, unresolved details and the explicitly provisional review result.
+3. Use `getNextRequiredField`. Present valid candidates for confirmation before asking for missing/invalid values, in BP, months, follow-up order.
+4. `beginConfirmation` creates an active prompt bound to the draft, patient, session, field version and exact value/evidence. Submit its identity plus an explicit response to `respondToConfirmation`. Ambiguous, stale or unrelated responses do not confirm anything. Read-back helpers provide the exact Hindi text for a future synthesis adapter.
+5. Use `processTargetedAnswer` for one-field corrections. It preserves unrelated confirmations, versions the changed field and invalidates the final acknowledgment. Session/event routing remains the controller's responsibility.
+6. After review, `acknowledgeFinalReview` requires explicit identity, record, optional-information and residual-notes acknowledgments. Unknown optional values remain `null`; contradictory or mixed optional facts need clarification.
+7. Call `prepareRecordFinalization`. It revalidates receipts, current values, selected identity and the exact acknowledged record, then recomputes authoritative review flags. Success returns a frozen **working candidate**, with `savedAt: null` and no queue/status change. Later persistence must consume this validation contract before creating a completed record.
 
-Browser Web Speech API is the only planned live recognition path. API presence alone does not prove `hi-IN`, microphone permission or vendor connectivity. Recognition may need internet and may send audio to the browser vendor. The application stores no audio. Consent is separate from browser microphone permission and never starts recognition automatically.
+Never mutate an engine snapshot, reuse old prompt/session context, infer patient identity from speech, or treat a successful parse as confirmation. Actual storage success, success speech, and synchronization remain outside Phase 2.
 
-Hindi speech synthesis depends on installed browser/device voices; written Hindi remains available. Core fonts use local Devanagari-compatible system fallbacks with no external font request. Actual browser network state is shown separately from simulated offline mode. No service worker or offline launch/reload capability is implemented.
+## Supported-input limits and evidence
 
-Use synthetic data only. This prototype is unsuitable for real patient records or clinical decisions. See [browser feasibility](qa/browser-feasibility.md) and the [Phase 0/1 evidence report](qa/phase-01-report.md) for actual checks, device limitations and remaining work. Physical Android speech testing must be completed before any claim that live recognition works.
+Only enumerated Hindi/Roman vocabulary and conservative number compositions are supported. Unknown words, dosage details, extra numbers and unclear statements remain in notes/evidence. Explicit calendar follow-up dates require a follow-up anchor or a targeted date answer, preventing DOB/LMP dates from being mistaken for follow-up. `kal` and competing readings require clarification. Mixed positive and negative optional facts that cannot fit the existing array schema remain ambiguous rather than losing information. This is not comprehensive dialect support.
 
-For a separate manual capability investigation, open `http://127.0.0.1:5173/speech-spike.html` after starting the dev server. It requires its own consent and explicit Start, logs actual browser events in memory, and does not implement production restarts or structured record processing. Follow the procedure in the browser feasibility report; use HTTPS or device localhost when testing a physical phone.
+The Hindi irregular-number inventory was checked against the [NIT Hamirpur Hindi Language Cell reference](https://nith.ac.in/library/hindi/hindi_count.php). Tests include U01–U28 and U01b, domain portions of I03/I04/I09/I17/I22, additional unseen inputs and mutation/bypass checks. The lightweight parser benchmark measures synthetic inputs up to 1,000 characters on the actual desktop environment; it does not establish Android performance.
+
+Generated QA reports, browser evidence, screenshots and benchmark results live locally in `qa/`, which is deliberately ignored by Git. Test source files remain part of the repository. Specifications are preserved unchanged, including the original root copies.
+
+## Browser and prototype limits
+
+Browser Web Speech API is the only planned live STT path. Main-app recording and sample processing remain unavailable until their workflow phases. API presence does not establish `hi-IN`, permission or vendor connectivity; browser recognition may need internet and vendor-side audio processing. The app never stores audio.
+
+The earlier isolated desktop localhost probe found speech APIs and a Hindi voice; physical Android recognition remains unverified, and audible Hindi TTS was not tested. The manual `/speech-spike.html` remains separate from the application and requires its own consent and explicit Start. Use fictional utterances only.
+
+Working drafts, consent and settings remain in memory and clear on reload. Actual browser network state is distinct from the offline simulation setting. No service worker, offline launch/reload, real government submission, authentication, payment or clinical decision-making is implemented. Core Hindi fonts use local system fallbacks without external font requests. This prototype is unsuitable for real patient records or clinical care.

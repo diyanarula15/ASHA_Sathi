@@ -2,7 +2,7 @@
   "name": "asha-sathi",
   "private": true,
   "version": "0.1.0",
-  "description": "Hindi-first synthetic ANC documentation prototype — Phase 0 and 1 foundation",
+  "description": "Hindi-first synthetic ANC documentation prototype and deterministic record engine",
   "type": "module",
   "engines": {
     "node": ">=24.11.1 <25",
@@ -15,6 +15,7 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run --config vitest.config.ts",
+    "test:domain": "vitest run --config vitest.config.ts tests/domain-integration",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:e2e": "playwright test"
   },
