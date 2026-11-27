@@ -1,0 +1,14 @@
+import { en, hi } from '../i18n';
+import { Icon } from './Icon';
+import { PrimaryButton } from './PrimaryButton';
+
+export function ConsentSheet({ onAllow, onDecline }: { onAllow: () => void; onDecline: () => void }) {
+  return <section className="consent-sheet">
+    <div className="feature-icon"><Icon name="mic" size={32}/></div>
+    <h1 tabIndex={-1}>{hi.consentTitle}</h1><p className="english" lang="en">{en.consent}</p>
+    <div className="disclosure">{hi.consentDisclosure.map((line) => <p key={line}>{line}</p>)}</div>
+    <p className="muted">{hi.consentHelp}</p>
+    <p className="foundation-note">{hi.consentFoundation}</p>
+    <div className="button-stack"><PrimaryButton onClick={onAllow}>{hi.allow}</PrimaryButton><PrimaryButton variant="secondary" onClick={onDecline}>{hi.typeInstead}</PrimaryButton></div>
+  </section>;
+}

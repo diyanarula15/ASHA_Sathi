@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="hi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ASHA Sathi · Isolated browser speech spike</title>
+    <style>
+      :root { color-scheme: light; font-family: "Noto Sans Devanagari", system-ui, sans-serif; color: #18312e; background: #f7f8f3; }
+      * { box-sizing: border-box; }
+      body { max-width: 480px; margin: auto; padding: 16px; font-size: 18px; line-height: 1.6; overflow-wrap: anywhere; }
+      h1 { font-size: 26px; } h2 { font-size: 22px; }
+      button { display: block; width: 100%; min-height: 56px; padding: 12px; margin: 12px 0; font: inherit; border: 1px solid #778a84; border-radius: 12px; background: #fff; color: #18312e; }
+      button:enabled { cursor: pointer; } button:disabled { opacity: .6; }
+      :focus-visible { outline: 3px solid #195cb3; outline-offset: 3px; }
+      label { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+      input { min-width: 24px; min-height: 24px; }
+      pre { white-space: pre-wrap; font-size: 14px; border: 1px solid #d6dfda; padding: 12px; background: #fff; }
+    </style>
+    <script type="module" src="/speech-spike.js"></script>
+  </head>
+  <body>
+    <h1>ब्राउज़र आवाज़ जाँच</h1>
+    <p lang="en">Isolated feasibility spike · synthetic speech only. This is separate from the application and is not a completed voice workflow.</p>
+    <p>रिकॉर्डिंग आपकी अनुमति से होगी।<br />ऑनलाइन पहचान के लिए आवाज़ सेवा को भेजी जा सकती है।<br />ऐप आवाज़ सेव नहीं करता।</p>
+    <label><input id="consent" type="checkbox" /> इस जाँच के लिए आवाज़ की अनुमति देती हूँ</label>
+    <button id="start" disabled>hi-IN आवाज़ जाँच शुरू करें</button>
+    <button id="stop" disabled>रोकें · Stop</button>
+    <button id="cancel" disabled>रद्द करें · Cancel</button>
+    <button id="speak" disabled>हिंदी आवाज़ सुनें · TTS test</button>
+    <p id="status" role="status">माइक बंद है। · Microphone inactive.</p>
+    <h2>ब्राउज़र की क्षमता</h2>
+    <pre id="capabilities"></pre>
+    <h2>जाँच की घटनाएँ</h2>
+    <p lang="en">Only actual browser events appear here. Logs stay in this page's memory and clear on reload. No automatic restarts.</p>
+    <pre id="events" aria-label="Browser speech events">No recognition or synthesis started.</pre>
+  </body>
+</html>
