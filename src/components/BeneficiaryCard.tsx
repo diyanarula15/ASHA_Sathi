@@ -1,8 +1,13 @@
 import type { Beneficiary } from '../domain/types';
 import { formatDate, hi } from '../i18n';
+import { intlLocale } from '../i18n/locale';
+import { initial, personName } from '../i18n/names';
 import { persistenceCopy } from '../i18n/persistence';
 import { Icon } from './Icon';
 import { StatusLabel } from './StatusLabel';
+
+const shortDate = (dateOnly: string) => new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })
+  .format(new Date(`${dateOnly}T00:00:00+05:30`));
 
 export function BeneficiaryCard({ beneficiary, completed = false, verified = false, onSelect }: {
   beneficiary: Beneficiary;
@@ -10,13 +15,20 @@ export function BeneficiaryCard({ beneficiary, completed = false, verified = fal
   verified?: boolean;
   onSelect: (id: string) => void;
 }) {
-  return <button type="button" className="beneficiary-card" data-beneficiary-id={beneficiary.id} onClick={() => onSelect(beneficiary.id)}>
-    <span className="patient-title"><strong>{beneficiary.name}</strong><span className="small patient-code">{beneficiary.id}</span></span>
-    <span>{hi.husband}: {beneficiary.husbandName}</span>
-    <span className="household"><Icon name="home" size={20}/><span>{hi.house} {beneficiary.householdLabel}</span></span>
-    <span className="anc-label">{hi.anc} · ANC-{beneficiary.ancStage}</span>
-    {completed && <StatusLabel tone="teal"><Icon name="check" size={18} />{persistenceCopy.dueComplete}</StatusLabel>}
-    {verified && <StatusLabel><Icon name="people" size={18} />दर्ज जानकारी सत्यापित</StatusLabel>}
-    <span className="card-footer"><span className="due-date"><Icon name="calendar" size={18}/><span>{hi.due}: {formatDate(beneficiary.dueDate)}</span></span><span className="card-select">{completed ? persistenceCopy.newVisit : hi.select}</span></span>
+  return <button type="button" className={`beneficiary-card${completed ? ' is-done' : ''}`} data-beneficiary-id={beneficiary.id} onClick={() => onSelect(beneficiary.id)}>
+    <span className="bc-avatar" aria-hidden="true">{completed ? <Icon name="check" size={22} /> : initial(beneficiary.name)}</span>
+    <span className="bc-main">
+      <span className="bc-title"><strong className="bc-name">{personName(beneficiary.name)}</strong><span className="anc-pill">ANC-{beneficiary.ancStage}</span></span>
+      <span className="bc-sub">{hi.husband}: {personName(beneficiary.husbandName)} · <b className="household">{hi.house} {beneficiary.householdLabel}</b></span>
+      <span className="bc-meta"><Icon name="calendar" size={15} /><span className="sr-only">{hi.anc} · {hi.due}: {formatDate(beneficiary.dueDate)}</span><span aria-hidden="true">{shortDate(beneficiary.dueDate)}</span> · <span className="patient-code">{beneficiary.id}</span></span>
+      {(completed || verified) && <span className="bc-status">
+        {completed && <StatusLabel tone="teal">{persistenceCopy.dueComplete}</StatusLabel>}
+        {verified && <StatusLabel>{hi.recordVerified}</StatusLabel>}
+      </span>}
+    </span>
+    <span className="bc-end">
+      <span className="sr-only">{completed ? persistenceCopy.newVisit : hi.select}</span>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+    </span>
   </button>;
 }

@@ -3,6 +3,7 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { formatDate } from '../../i18n';
 import { confirmationHi as copy } from '../../i18n/confirmation';
+import { hindiOf } from '../../i18n/locale';
 import { voiceCopy } from '../../i18n/voice';
 import { formatBPReadback, formatDateReadback, formatMonthsReadback } from '../../domain/language/numberToWords';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
@@ -30,17 +31,25 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
   const [typedAnswer, setTypedAnswer] = useState<{ promptId: string; text: string } | null>(null);
 
   let words = '';
+  // What is spoken: always the Hindi original, even when the written readback is in English.
+  let spoken = '';
   let display = '';
   if (prompt && snapshot.engine) {
     const visit = snapshot.engine.visit;
     if (prompt.field === 'bp' && visit.bp.value) {
-      words = copy.bpQuestion(formatBPReadback(visit.bp.value));
+      const readback = formatBPReadback(visit.bp.value);
+      words = copy.bpQuestion(readback);
+      spoken = hindiOf(copy).bpQuestion(readback);
       display = `${visit.bp.value.systolic} / ${visit.bp.value.diastolic}`;
     } else if (prompt.field === 'monthsPregnant' && visit.monthsPregnant.value !== null) {
-      words = copy.otherQuestion(formatMonthsReadback(visit.monthsPregnant.value));
+      const readback = formatMonthsReadback(visit.monthsPregnant.value);
+      words = copy.otherQuestion(readback);
+      spoken = hindiOf(copy).otherQuestion(readback);
       display = String(visit.monthsPregnant.value);
     } else if (prompt.field === 'followUpDate' && visit.followUpDate.value) {
-      words = copy.otherQuestion(formatDateReadback(visit.followUpDate.value));
+      const readback = formatDateReadback(visit.followUpDate.value);
+      words = copy.otherQuestion(readback);
+      spoken = hindiOf(copy).otherQuestion(readback);
       display = formatDate(visit.followUpDate.value);
     }
   }
@@ -48,15 +57,15 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
   const sessionId = prompt?.sessionId;
 
   const replay = useCallback(() => {
-    if (!sessionId || !words || document.hidden) return;
+    if (!sessionId || !spoken || document.hidden) return;
     const generation = ++playbackGeneration.current;
     setPlaybackUnavailable(false);
-    provider.speak({ sessionId, language: 'hi-IN', text: words }).catch((error: unknown) => {
+    provider.speak({ sessionId, language: 'hi-IN', text: spoken }).catch((error: unknown) => {
       if (generation !== playbackGeneration.current) return;
       if (error instanceof SpeechSynthesisFailure && error.code === 'CANCELLED') return;
       setPlaybackUnavailable(true);
     });
-  }, [provider, sessionId, words]);
+  }, [provider, sessionId, spoken]);
 
   useEffect(() => {
     if (!promptId) return;

@@ -16,7 +16,6 @@ import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { PatientHeader } from '../components/PatientHeader';
 import { PrimaryButton } from '../components/PrimaryButton';
-import { StatusLabel } from '../components/StatusLabel';
 import { Capture } from '../features/capture/Capture';
 import { ConfirmationScreen } from '../features/confirmation/ConfirmationScreen';
 import { CorrectionScreen } from '../features/confirmation/CorrectionScreen';
@@ -34,7 +33,11 @@ import { createVoiceCapture } from '../features/voice/voiceCapture';
 import type { VoiceCapture } from '../features/voice/contracts';
 import { formatDate, hi } from '../i18n';
 import { persistenceCopy, recoveryReason } from '../i18n/persistence';
+import { personName } from '../i18n/names';
 import { Settings } from './Settings';
+import { PrefToggles } from '../components/PrefToggles';
+import { signOut, useProfile } from './profile';
+import { useLang } from '../i18n/locale';
 import { useConnectivity } from './useConnectivity';
 import '../styles/workflow.css';
 
@@ -51,12 +54,16 @@ const idleSync: SyncState = { running: false, error: null };
 const subscribeNoop = () => () => {};
 const noSnapshot = () => null;
 const getIdleSync = () => idleSync;
-const persistenceErrors: Record<WorkflowPersistenceError, string> = {
-  DRAFT_WRITE_FAILED: persistenceCopy.draftWriteFailed,
-  CONSENT_WRITE_FAILED: persistenceCopy.consentWriteFailed,
-  DISCARD_FAILED: persistenceCopy.discardFailed,
-  RESET_FAILED: persistenceCopy.resetFailed,
-};
+// A function, not a module-level map, so the text follows the interface language at render time.
+function persistenceErrorText(error: WorkflowPersistenceError): string {
+  const texts: Record<WorkflowPersistenceError, string> = {
+    DRAFT_WRITE_FAILED: persistenceCopy.draftWriteFailed,
+    CONSENT_WRITE_FAILED: persistenceCopy.consentWriteFailed,
+    DISCARD_FAILED: persistenceCopy.discardFailed,
+    RESET_FAILED: persistenceCopy.resetFailed,
+  };
+  return texts[error];
+}
 
 export default function App({
   clock = systemClock, controller: suppliedController, repository: suppliedRepository, remote,
@@ -73,6 +80,8 @@ export default function App({
     clock, persistence: repository, cancelSpeech: () => { synthesis.cancel(); voiceRef.current?.cancel(); },
   }));
   const workflow = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  useLang(); // re-render the whole tree when the interface language changes
+  const profile = useProfile();
   const [memoryBeneficiaries] = useState(() => repository ? [] : createBeneficiaries(clock));
   const beneficiaries = persisted?.beneficiaries ?? memoryBeneficiaries;
   const savedVisits = persisted?.savedVisits ?? [];
@@ -216,21 +225,27 @@ export default function App({
     }
   };
 
-  const workflowWriteError = workflow.persistenceError && persistenceErrors[workflow.persistenceError];
+  const workflowWriteError = workflow.persistenceError && persistenceErrorText(workflow.persistenceError);
   return <>
     <div className={`app-shell${inVisit || page === 'anm' || needsRecovery ? ' without-nav' : ''}`} inert={dialogOpen}>
       <header className="app-header">
         <div className="brand-row">
           <div className="brand">
-            <span className="brand-icon"><Icon name="document" size={25} /></span>
-            <span><span className="brand-name" lang="en">{hi.brand}</span><span className="brand-subtitle">{hi.brandSubtitle}</span></span>
+            <div className="brand-text">
+              <p className="brand-name">{profile ? `${hi.hello}, ${profile.name.split(' ')[0]}` : <span lang="en">{hi.brand}</span>}</p>
+              <p className="header-meta">
+                <span>{formatDate(dateInTimeZone(clock()))}</span>
+                <span className="network-status" data-testid="actual-network" role="status">
+                  <span className={`network-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
+                  <span className="sr-only">{hi.actualNetwork}: </span>{online ? hi.online : hi.offline}
+                </span>
+                {/* Only shown when on; screen readers always hear the demo mode. */}
+                <span className={simulatedOffline ? 'header-sim' : 'sr-only'}>{simulatedOffline ? hi.simulationOn : hi.simulationOff}</span>
+              </p>
+            </div>
           </div>
-          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => setPage('settings')}><Icon name="settings" size={22} /><span>{hi.settings}</span></button>}
-        </div>
-        <p className="header-date"><Icon name="calendar" size={18} /><span>{formatDate(dateInTimeZone(clock()))}</span></p>
-        <div className="network-row">
-          <p className="network-status" data-testid="actual-network" role="status"><Icon name="network" size={18} /><span>{hi.actualNetwork}: {online ? hi.online : hi.offline}</span></p>
-          <StatusLabel tone={simulatedOffline ? 'amber' : 'neutral'}>{simulatedOffline ? hi.simulationOn : hi.simulationOff}</StatusLabel>
+          <div className="header-actions"><PrefToggles />
+          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => setPage('settings')}><Icon name="settings" size={22} /><span className="sr-only">{hi.settings}</span></button>}</div>
         </div>
       </header>
       <main ref={mainRef} className="main-content">
@@ -242,7 +257,7 @@ export default function App({
         </section> : <>
         {repository?.getRecoveryError() === 'STORAGE_CHANGED' && <div className="button-stack">
           <p role="alert">{recoveryReason('STORAGE_CHANGED')}</p>
-          <PrimaryButton variant="secondary" onClick={() => window.location.reload()}>पेज फिर खोलें</PrimaryButton>
+          <PrimaryButton variant="secondary" onClick={() => window.location.reload()}>{persistenceCopy.reopenPage}</PrimaryButton>
         </div>}
         {!dialogOpen && workflowWriteError && <div className="button-stack">
           <p className="capture-error" role="alert">{workflowWriteError}</p>
@@ -258,13 +273,18 @@ export default function App({
           {visitScreen()}
         </div>}
         {page === 'today' && <>
-          {workflow.engine && selected && workflow.phase !== 'finalized' && <button type="button" className="resume-banner" onClick={() => setPage('visit')}><Icon name="visits" /><span>{hi.draftResume}<span className="small">{selected.name} · {hi.house} {selected.householdLabel}</span></span></button>}
+          {workflow.engine && selected && workflow.phase !== 'finalized' && <button type="button" className="resume-banner" onClick={() => setPage('visit')}><Icon name="visits" /><span>{hi.draftResume}<span className="small">{personName(selected.name)} · {hi.house} {selected.householdLabel}</span></span></button>}
           <DueList beneficiaries={beneficiaries} savedVisits={savedVisits} onSelect={selectBeneficiary} />
         </>}
         {page === 'visits' && <VisitHistory repositorySnapshot={persisted} detailId={detailId} onSelect={setDetailId} sync={sync} canSync={canSync} onRetry={retrySync} />}
         {page === 'claim' && <MonthlyClaims snapshot={persisted} clock={clock} />}
         {page === 'settings' && <>
           <button type="button" className="back-button" onClick={() => setPage('today')}><Icon name="back" />{hi.back}</button>
+          {profile && <section className="settings-section profile-row" aria-label={hi.signedInAs}>
+            <span className="bc-avatar" aria-hidden="true">{profile.name.charAt(0)}</span>
+            <span className="profile-text"><strong>{profile.name}</strong><span className="small muted">{hi.ashaId} {profile.ashaId}</span></span>
+            <button type="button" className="button button--secondary profile-signout" onClick={() => { stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
+          </section>}
           <Settings simulatedOffline={simulatedOffline} onToggleOffline={toggleOffline} settingsWriteFailed={settingsWriteFailed}
             pendingSync={persisted?.outbox.length} capabilities={capabilities} consent={workflow.consent}
             onRevoke={() => { stopSpeech(); controller.revokeConsent(); }} onAnm={() => { stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
@@ -273,7 +293,7 @@ export default function App({
           ? <AnmDashboard repository={repository} snapshot={persisted} onReturn={() => { stopSpeech(); setPage('today'); }} onReset={() => openAction('reset')} />
           : <><h1 tabIndex={-1}>{hi.anmHeading}</h1><EmptyState title={hi.anmEmpty} description={hi.anmHelp} icon="people" /><PrimaryButton variant="secondary" onClick={() => setPage('today')}>{hi.returnAsha}</PrimaryButton></>)}
         </>}
-        <aside className="synthetic-disclaimer"><strong>{hi.synthetic} · {hi.prototype}</strong><p>{hi.syntheticDetail}</p></aside>
+        {page === 'settings' && <aside className="synthetic-disclaimer"><strong>{hi.synthetic} · {hi.prototype}</strong><p>{hi.syntheticDetail}</p></aside>}
       </main>
       {!needsRecovery && !inVisit && page !== 'anm' && <BottomNav current={page as Tab | 'settings'} onNavigate={(tab) => { setDetailId(null); setPage(tab); }} />}
     </div>

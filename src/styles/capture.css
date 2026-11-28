@@ -4,21 +4,21 @@
 .capture-transcript-form { display: grid; gap: 12px; }
 .capture-transcript-form textarea { min-height: 180px; }
 .capture-secondary-actions { display: grid; gap: 12px; margin: 16px 0 24px; }
-.capture-error { padding: 12px 16px; border: 1px solid var(--color-coral); border-radius: 12px; color: var(--color-ink); background: var(--color-coral-soft); }
-.capture-processing { padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 12px; color: var(--color-primary); background: var(--color-primary-soft); }
+.capture-error { padding: 12px 16px; border: 1px solid var(--color-coral); border-radius: var(--radius-control); color: var(--color-ink); background: var(--color-coral-soft); }
+.capture-processing { padding: 12px 16px; border: 1px solid var(--color-border); border-radius: var(--radius-control); color: var(--color-ink); background: var(--color-primary-soft); }
 .capture-candidate-help { margin: 16px 0 24px; }
-.capture-field-list { display: grid; gap: 16px; }
+.capture-field-list { display: grid; gap: 12px; }
 .capture-field-card { min-width: 0; }
 .capture-field-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .capture-field-heading > div { min-width: 0; }
-.capture-field-edit { min-height: 56px; min-width: 64px; padding: 8px; flex-shrink: 0; border: 1px solid var(--color-control-border); border-radius: 12px; background: var(--color-surface); color: var(--color-primary); }
+.capture-field-edit { min-height: 56px; min-width: 64px; padding: 8px; flex-shrink: 0; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-primary); }
 .capture-field-card > .status-label { font-size: 18px; }
 .capture-field-card .field-value { white-space: pre-wrap; overflow-wrap: anywhere; }
 .capture-evidence { margin-top: 12px; }
 .capture-evidence summary { min-height: 56px; padding: 12px 0; cursor: pointer; color: var(--color-primary); line-height: 1.65; }
 .capture-evidence summary:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 4px; }
 .capture-evidence-list { padding: 0; margin: 4px 0 0; list-style: none; display: grid; gap: 8px; }
-.capture-evidence-list li { min-width: 0; padding: 12px; border-left: 3px solid var(--color-control-border); background: var(--color-canvas); }
+.capture-evidence-list li { border-radius: var(--radius-control); min-width: 0; padding: 12px; border-left: 3px solid var(--color-control-border); background: var(--color-canvas); }
 .capture-evidence-list p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .capture-findings { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 12px; }
 .capture-finding { min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }
@@ -28,3 +28,8 @@
 .capture-finding--ambiguous,
 .capture-finding--unresolved { border-left: 3px solid var(--color-amber); padding-left: 12px; }
 .capture-unknown { margin: 16px 0; color: var(--color-muted); }
+
+/* Secondary inputs read as quiet options, not three competing buttons. */
+.capture-secondary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px 0 8px; }
+.capture-secondary-actions .button { width: auto; min-height: 56px; padding: 8px 18px; border-radius: 999px; font-size: var(--fs-sm); font-weight: 650; }
+.capture-input-mode { margin: 8px 0 12px; font-size: var(--fs-sm); color: var(--color-muted); }

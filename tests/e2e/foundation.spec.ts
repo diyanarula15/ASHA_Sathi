@@ -111,7 +111,7 @@ test('FND-16/19/21: navigation, real network, simulation, and ANM role remain di
   await page.screenshot({ path: 'qa/screenshots/settings.png', fullPage: true });
   await page.getByRole('button', { name: /ANM डेमो/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('ANM');
-  await page.getByRole('button', { name: 'ASHA पर लौटें', exact: true }).click();
+  await page.getByRole('button', { name: 'ASHA मोड पर लौटें', exact: true }).click();
   await expect(page.locator('button[data-beneficiary-id]')).toHaveCount(8);
 });
 

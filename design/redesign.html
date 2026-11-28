@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ASHA Sathi — redesign mockup</title>
+<style>
+  :root {
+    --canvas: #F7EFDA; --surface: #FFFAEE; --raised: #EEE3C8; --line: #E4D7BB;
+    --ink: #1F1D1A; --muted: #5C5548; --accent: #2F4BE8; --accent-soft: #DDE2FB; --on-accent: #FFFAEE;
+    --coral: #A3301D;
+    --font: 'Noto Sans Devanagari', 'Kohinoor Devanagari', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  .dark {
+    --canvas: #161513; --surface: #1F1D1A; --raised: #2A2723; --line: #36322B;
+    --ink: #F6ECD3; --muted: #BDB29B; --accent: #7C8CFF; --accent-soft: #232A4D; --on-accent: #161513; --coral: #FF9A85;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: #d9d3c4; }
+  body { font-family: var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  .phone { width: 390px; height: 844px; margin: 0 auto; background: var(--canvas); color: var(--ink); position: relative; overflow: hidden; display: none; flex-direction: column; }
+  .phone.on { display: flex; }
+  .status { height: 47px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; font: 600 15px/1 -apple-system, system-ui, sans-serif; }
+  .status i { display: inline-block; width: 24px; height: 11px; border: 1.5px solid currentColor; border-radius: 3px; position: relative; opacity: .9; }
+  .status i::after { content: ''; position: absolute; inset: 1.5px; right: 5px; background: currentColor; border-radius: 1px; }
+  .pad { padding: 0 24px; }
+  .icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .round { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--ink); border: 0; }
+  .muted { color: var(--muted); }
+  .tab { font-variant-numeric: tabular-nums; }
+
+  /* ---------- Sign-in ---------- */
+  .signin { flex: 1; display: flex; flex-direction: column; }
+  .topbar { display: flex; justify-content: flex-end; padding: 4px 20px 0; }
+  .lang { height: 44px; padding: 0 16px; border-radius: 999px; background: var(--raised); display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+  .logo-wrap { display: grid; place-items: center; margin-top: 18px; }
+  .wordmark { text-align: center; font-size: 46px; line-height: 1.25; font-weight: 750; letter-spacing: -.5px; margin-top: 10px; }
+  .tagline { text-align: center; font-size: 19px; margin-top: 6px; }
+  .form { margin-top: auto; padding: 0 24px 34px; display: grid; gap: 14px; }
+  .field { background: var(--surface); border-radius: 20px; padding: 14px 18px 12px; }
+  .field label { display: block; font-size: 14px; color: var(--muted); font-weight: 600; }
+  .field .val { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .field .val.id { letter-spacing: 6px; }
+  .field .caret { display: inline-block; width: 2px; height: 24px; background: var(--accent); vertical-align: -4px; margin-left: 2px; }
+  .field.focus { box-shadow: 0 0 0 2px var(--accent); }
+  .cta { height: 62px; border-radius: 20px; background: var(--ink); color: var(--canvas); display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 19px; font-weight: 650; }
+  .fine { text-align: center; font-size: 13px; }
+
+  /* ---------- Today ---------- */
+  .hello { display: flex; align-items: center; justify-content: space-between; padding: 6px 24px 0; }
+  .hello h1 { font-size: 30px; line-height: 1.3; font-weight: 750; }
+  .hello p { font-size: 15px; margin-top: 2px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); display: inline-block; }
+  .hero { margin: 22px 16px 0; padding: 22px 22px 20px; border-radius: 28px; background: var(--ink); color: var(--canvas); }
+  .hero .row { display: flex; align-items: flex-end; justify-content: space-between; }
+  .hero .big { font-size: 60px; line-height: 1; font-weight: 700; letter-spacing: -1px; }
+  .hero .big small { font-size: 26px; opacity: .55; font-weight: 600; }
+  .hero .lbl { font-size: 16px; opacity: .75; }
+  .bar { height: 6px; border-radius: 999px; background: rgb(246 236 211 / 16%); margin-top: 16px; overflow: hidden; }
+  .bar span { display: block; height: 100%; width: 25%; border-radius: inherit; background: var(--accent); }
+  .dark .bar { background: rgb(31 29 26 / 18%); }
+  .next { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 16px; border-top: 1px solid rgb(246 236 211 / 14%); font-size: 16px; }
+  .dark .next { border-top-color: rgb(31 29 26 / 14%); }
+  .next b { font-weight: 650; }
+  .go { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+  .dark .hero .go { color: #161513; }
+  .sect { display: flex; justify-content: space-between; align-items: baseline; padding: 26px 24px 6px; font-size: 15px; font-weight: 650; }
+  .list { padding: 0 24px; }
+  .item { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .ini { width: 46px; height: 46px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; font-weight: 700; font-size: 17px; flex-shrink: 0; }
+  .item .who { flex: 1; min-width: 0; }
+  .item .name { font-size: 19px; font-weight: 650; line-height: 1.35; }
+  .item .sub { font-size: 15px; color: var(--muted); line-height: 1.4; }
+  .item .sub b { color: var(--ink); font-weight: 650; }
+  .anc { font-size: 13px; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: var(--raised); }
+  .done .ini { background: var(--accent-soft); color: var(--accent); }
+  .nav { margin-top: auto; display: grid; grid-template-columns: repeat(3, 1fr); padding: 10px 16px 30px; background: var(--surface); border-top: 1px solid var(--line); }
+  .nav div { display: grid; justify-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: var(--muted); padding-top: 6px; position: relative; }
+  .nav .on { color: var(--ink); }
+  .nav .on::before { content: ''; position: absolute; top: -10px; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
+
+  /* ---------- Capture ---------- */
+  .vhead { display: flex; align-items: center; gap: 12px; padding: 4px 16px 0; }
+  .vhead .who { flex: 1; }
+  .vhead .name { font-size: 20px; font-weight: 700; line-height: 1.3; }
+  .vhead .sub { font-size: 14px; color: var(--muted); }
+  .steps { display: flex; gap: 6px; padding: 16px 24px 0; }
+  .steps span { flex: 1; height: 4px; border-radius: 999px; background: var(--raised); }
+  .steps span.on { background: var(--ink); }
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 0 24px; }
+  .prompt { font-size: 24px; line-height: 1.4; font-weight: 650; text-align: center; margin-top: 54px; }
+  .hint { font-size: 16px; text-align: center; margin-top: 8px; }
+  .micwrap { position: relative; width: 220px; height: 220px; display: grid; place-items: center; margin-top: auto; }
+  .halo { position: absolute; inset: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+  .halo.h2 { inset: 26px; border: 1.5px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+  .mic { position: relative; width: 132px; height: 132px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; box-shadow: 0 18px 40px -14px color-mix(in srgb, var(--accent) 70%, transparent); }
+  .mic .icon { width: 48px; height: 48px; stroke-width: 1.7; }
+  .alt { display: flex; gap: 10px; margin: 26px 0 34px; }
+  .chip { height: 52px; padding: 0 18px; border-radius: 999px; background: var(--raised); display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+  /* recording */
+  .timer { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; margin-top: 28px; }
+  .rec { width: 10px; height: 10px; border-radius: 50%; background: var(--coral); box-shadow: 0 0 0 5px color-mix(in srgb, var(--coral) 20%, transparent); }
+  .live { font-size: 25px; line-height: 1.5; font-weight: 600; text-align: center; margin-top: 18px; }
+  .live em { font-style: normal; color: var(--muted); }
+  .sound { margin-top: 14px; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+  .sound .dot { background: var(--accent); }
+  .lockrail { position: absolute; z-index: 2; top: -112px; left: 50%; margin-left: -29px; width: 58px; height: 108px; border-radius: 999px; background: var(--surface); box-shadow: 0 10px 30px -12px rgb(0 0 0 / 30%); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 14px; gap: 6px; color: var(--ink); }
+  .ring { position: absolute; border-radius: 50%; border: 2px solid var(--accent); }
+  .r1 { inset: 30px; opacity: .55; } .r2 { inset: 8px; opacity: .25; }
+  .mic.hold { transform: scale(1.12); }
+  .release { font-size: 15px; margin: 18px 0 34px; text-align: center; }
+  .locked-pill { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 15px; margin-top: 18px; }
+  .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; width: 100%; margin: auto 0 34px; }
+  .ctl { display: grid; justify-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .ctl.main { color: var(--ink); }
+  .stop { width: 96px; height: 96px; border-radius: 30px; background: var(--ink); color: var(--canvas); display: grid; place-items: center; }
+  .stop i { width: 30px; height: 30px; border-radius: 8px; background: currentColor; }
+  .small-round { width: 60px; height: 60px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; }
+  .labels { display: flex; justify-content: center; gap: 46px; font-size: 14px; margin: 10px 0 34px; color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<!-- 1. Sign-in / ASHA ID -->
+<section class="phone" id="s1">
+  <div class="status"><span>9:41</span><i></i></div>
+  <div class="signin">
+    <div class="topbar"><div class="lang"><span lang="en">English</span></div></div>
+    <div class="logo-wrap"><canvas class="logo" data-size="190"></canvas></div>
+    <h1 class="wordmark">आशा साथी</h1>
+    <p class="tagline muted">आप बोलिए, हम लिख लेंगे।</p>
+    <div class="form">
+      <div class="field"><label>आपका नाम</label><div class="val">सरला यादव</div></div>
+      <div class="field focus"><label>ASHA ID</label><div class="val id tab">482107<span class="caret"></span></div></div>
+      <div class="cta">आगे बढ़ें <svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+      <p class="fine muted">डेमो · केवल नमूना डेटा</p>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Today -->
+<section class="phone" id="s2">
+  <div class="status"><span>9:41</span><i></i></div>
+  <div class="hello">
+    <div><h1>नमस्ते, सरला</h1><p class="muted">शनिवार, 28 नवंबर <span class="dot"></span> ऑनलाइन</p></div>
+    <div class="round"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
+  </div>
+  <div class="hero">
+    <p class="lbl">आज की मुलाक़ातें</p>
+    <div class="row"><p class="big tab">2<small> / 8</small></p></div>
+    <div class="bar"><span></span></div>
+    <div class="next"><span>अगली · <b>सुनीता देवी</b>, घर 12</span><span class="go"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+  </div>
+  <div class="sect"><span>बाकी 6</span><span class="muted">तय तारीख़ से</span></div>
+  <div class="list">
+    <div class="item"><div class="ini">सु</div><div class="who"><p class="name">सुनीता देवी</p><p class="sub">पति रमेश · <b>घर 12</b></p></div><span class="anc">ANC-3</span></div>
+    <div class="item"><div class="ini">सु</div><div class="who"><p class="name">सुनीता देवी</p><p class="sub">पति महेश · <b>घर 27</b></p></div><span class="anc">ANC-2</span></div>
+    <div class="item"><div class="ini">क</div><div class="who"><p class="name">कमला देवी</p><p class="sub">पति सुरेश · <b>घर 8</b></p></div><span class="anc">ANC-1</span></div>
+    <div class="item done"><div class="ini">✓</div><div class="who"><p class="name">रेखा देवी</p><p class="sub">सेव हो गई · 10:20</p></div><span class="anc">ANC-4</span></div>
+  </div>
+  <nav class="nav">
+    <div class="on"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 11h18"/></svg>आज</div>
+    <div><svg class="icon" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>मुलाक़ातें</div>
+    <div><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v18M17 7H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6"/></svg>दावा</div>
+  </nav>
+</section>
+
+<!-- 3. Capture idle -->
+<section class="phone" id="s3">
+  <div class="status"><span>9:41</span><i></i></div>
+  <div class="vhead">
+    <div class="round"><svg class="icon" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></div>
+    <div class="who"><p class="name">सुनीता देवी</p><p class="sub">पति रमेश · घर 12 · ANC-3</p></div>
+  </div>
+  <div class="steps"><span class="on"></span><span></span><span></span></div>
+  <div class="stage">
+    <p class="prompt">मुलाक़ात के बारे में बोलिए</p>
+    <p class="hint muted">BP, महीना, अगली तारीख़ और तकलीफ़</p>
+    <div class="micwrap"><span class="halo"></span><span class="halo h2"></span><span class="mic"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5"/></svg></span></div>
+    <p class="hint muted" style="margin-top:4px">टैप करें — हाथ हटा सकती हैं</p>
+    <div class="alt">
+      <span class="chip"><svg class="icon" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M8 14h8"/></svg>लिखकर भरें</span>
+      <span class="chip"><svg class="icon" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg>नमूना</span>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Holding to record, slide up to lock -->
+<section class="phone" id="s4">
+  <div class="status"><span>9:41</span><i></i></div>
+  <div class="vhead">
+    <div class="round"><svg class="icon" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></div>
+    <div class="who"><p class="name">सुनीता देवी</p><p class="sub">पति रमेश · घर 12 · ANC-3</p></div>
+  </div>
+  <div class="steps"><span class="on"></span><span></span><span></span></div>
+  <div class="stage">
+    <p class="timer tab"><span class="rec"></span>0:07</p>
+    <p class="live">BP 130 बाय 90, सातवाँ महीना चल रहा है, <em>सिर में दर्द…</em></p>
+    <p class="sound muted"><span class="dot"></span>आवाज़ आ रही है</p>
+    <div class="micwrap" style="margin-top:auto"><div class="lockrail"><svg class="icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><svg class="icon" viewBox="0 0 24 24" style="opacity:.5"><path d="m6 15 6-6 6 6"/></svg></div>
+    <span class="ring r2"></span><span class="ring r1"></span><span class="mic hold"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5"/></svg></span></div>
+    <p class="release muted">ऊपर खिसकाएँ तो लॉक · छोड़ें तो रुकेगा</p>
+  </div>
+</section>
+
+<!-- 5. Locked, hands-free -->
+<section class="phone" id="s5">
+  <div class="status"><span>9:41</span><i></i></div>
+  <div class="vhead">
+    <div class="round"><svg class="icon" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></div>
+    <div class="who"><p class="name">सुनीता देवी</p><p class="sub">पति रमेश · घर 12 · ANC-3</p></div>
+  </div>
+  <div class="steps"><span class="on"></span><span></span><span></span></div>
+  <div class="stage">
+    <span class="locked-pill"><svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>लॉक है · 0:21</span>
+    <p class="live">BP 130 बाय 90, सातवाँ महीना चल रहा है, सिर में दर्द है। आयरन की गोली दी। <em>अगली बार पाँच तारीख़…</em></p>
+    <p class="sound muted"><span class="dot"></span>आवाज़ आ रही है</p>
+    <div class="controls">
+      <span class="ctl"><span class="small-round"><svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></span>रद्द करें</span>
+      <span class="ctl main"><span class="stop"><i></i></span>पूरा हुआ</span>
+      <span></span>
+    </div>
+  </div>
+  </div>
+</section>
+
+<script>
+// Rotating 3D wireframe mark: a care sphere (latitude/longitude rings) around an extruded medical cross.
+function wireLogo(canvas) {
+  const size = +canvas.dataset.size || 120, dpr = devicePixelRatio || 1;
+  canvas.width = canvas.height = size * dpr; canvas.style.width = canvas.style.height = size + 'px';
+  const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
+  const lines = [];
+  const ring = (fn, n = 64) => lines.push({ pts: Array.from({ length: n + 1 }, (_, i) => fn((i / n) * Math.PI * 2)), kind: 'sphere' });
+  for (const lat of [-0.62, -0.31, 0, 0.31, 0.62]) { const r = Math.cos(lat * 1.3), y = Math.sin(lat * 1.3); ring(t => [Math.cos(t) * r, y, Math.sin(t) * r]); }
+  for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI; ring(t => [Math.cos(a) * Math.sin(t), Math.cos(t), Math.sin(a) * Math.sin(t)]); }
+  const w = 0.16, L = 0.48, d = 0.09;
+  const outline = [[-w, L], [w, L], [w, w], [L, w], [L, -w], [w, -w], [w, -L], [-w, -L], [-w, -w], [-L, -w], [-L, w], [-w, w]];
+  const face = z => outline.concat([outline[0]]).map(([x, y]) => [x, y, z]);
+  lines.push({ pts: face(d), kind: 'cross' }, { pts: face(-d), kind: 'cross' });
+  outline.forEach(([x, y]) => lines.push({ pts: [[x, y, d], [x, y, -d]], kind: 'cross' }));
+  const style = getComputedStyle(canvas);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function draw(t) {
+    const ink = style.getPropertyValue('--ink').trim(), accent = style.getPropertyValue('--accent').trim();
+    ctx.clearRect(0, 0, size, size);
+    const ay = t * 0.0006, ax = -0.38, cx = Math.cos(ax), sx = Math.sin(ax);
+    const R = size * 0.42, c = size / 2;
+    for (const line of lines) {
+      ctx.beginPath();
+      let depth = 0;
+      // The globe turns fully; the cross only sways so it always reads as a medical cross.
+      const a = line.kind === 'cross' ? Math.sin(t * 0.0011) * 0.5 : ay;
+      const cY = Math.cos(a), sY = Math.sin(a);
+      line.pts.forEach(([x, y, z], i) => {
+        const x1 = x * cY + z * sY, z1 = -x * sY + z * cY;
+        const y2 = y * cx - z1 * sx, z2 = y * sx + z1 * cx;
+        const p = 3.2 / (3.2 + z2);
+        depth += z2;
+        const px = c + x1 * R * p, py = c - y2 * R * p;
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      });
+      depth /= line.pts.length;
+      const front = depth < 0;
+      ctx.strokeStyle = line.kind === 'cross' ? accent : ink;
+      ctx.globalAlpha = line.kind === 'cross' ? (line.pts.length > 2 && depth > 0 ? 0.35 : 1) : (front ? 0.5 : 0.14);
+      ctx.lineWidth = line.kind === 'cross' ? 1.8 : 1.1;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    if (!still) requestAnimationFrame(draw);
+  }
+  draw(1400);
+}
+document.querySelectorAll('canvas.logo').forEach(wireLogo);
+
+const show = () => {
+  const [id, theme] = (location.hash.slice(1) || 's1').split('-');
+  document.querySelectorAll('.phone').forEach(p => p.classList.toggle('on', p.id === id));
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+  document.body.classList.toggle('dark', theme === 'dark');
+};
+addEventListener('hashchange', show); show();
+</script>
+</body>
+</html>

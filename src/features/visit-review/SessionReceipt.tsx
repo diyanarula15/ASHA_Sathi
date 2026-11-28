@@ -6,8 +6,10 @@ import { isISODate } from '../../domain/date';
 import type { Visit } from '../../domain/types';
 import { formatDate, hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
+import { personName } from '../../i18n/names';
 import { formatSavedTime, persistenceCopy } from '../../i18n/persistence';
 import { reviewCopy } from '../../i18n/review';
+import { hindiOf } from '../../i18n/locale';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
 import type { SyncState } from '../../services/sync';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
@@ -37,7 +39,8 @@ export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSyn
     // Defer playback so a setup immediately cleaned up by Strict Mode cannot speak.
     queueMicrotask(() => {
       if (!cancelled && !document.hidden) void synthesis.speak({
-        sessionId: announcementSession, language: 'hi-IN', text: persistenceCopy.saved,
+        // Spoken text stays Hindi whatever the interface language is.
+        sessionId: announcementSession, language: 'hi-IN', text: hindiOf(persistenceCopy).saved,
       }).catch(() => {});
     });
     return () => { cancelled = true; synthesis.cancel(); };
@@ -56,8 +59,8 @@ export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSyn
       <section className="review-identity" aria-labelledby="receipt-patient-title">
         <h2 id="receipt-patient-title">{reviewCopy.patientHeading}</h2>
         {beneficiary ? <>
-          <p><strong>{beneficiary.name}</strong></p>
-          <p>{hi.husband}: {beneficiary.husbandName}</p>
+          <p><strong>{personName(beneficiary.name)}</strong></p>
+          <p>{hi.husband}: {personName(beneficiary.husbandName)}</p>
           <p className="icon-row"><Icon name="home" size={20} /><span>{hi.house} {beneficiary.householdLabel}</span></p>
           <p className="small">{hi.anc} · ANC-{beneficiary.ancStage}</p>
         </> : <p>{visit.beneficiaryId}</p>}

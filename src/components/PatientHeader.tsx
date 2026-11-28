@@ -1,12 +1,13 @@
 import type { Beneficiary } from '../domain/types';
 import { hi } from '../i18n';
-import { Icon } from './Icon';
+import { initial, personName } from '../i18n/names';
 
 export function PatientHeader({ beneficiary }: { beneficiary: Beneficiary }) {
   return <section className="patient-header" aria-label={`${hi.patientId}: ${beneficiary.id}`}>
-    <div className="patient-title"><strong>{beneficiary.name}</strong><span className="small patient-code">{beneficiary.id}</span></div>
-    <p>{hi.husband}: {beneficiary.husbandName}</p>
-    <p className="icon-row"><Icon name="home" size={20}/><span>{hi.house} {beneficiary.householdLabel}</span></p>
-    <p className="small">{hi.anc} · ANC-{beneficiary.ancStage}</p>
+    <span className="bc-avatar" aria-hidden="true">{initial(beneficiary.name)}</span>
+    <div className="patient-header-text">
+      <p className="patient-title"><strong>{personName(beneficiary.name)}</strong><span className="patient-code">{beneficiary.id}</span></p>
+      <p className="patient-sub">{hi.husband}: {personName(beneficiary.husbandName)} · <b>{hi.house} {beneficiary.householdLabel}</b> · <span className="sr-only">{hi.anc} · </span>ANC-{beneficiary.ancStage}</p>
+    </div>
   </section>;
 }

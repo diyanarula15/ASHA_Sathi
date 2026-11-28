@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore, type ReactNode } from 'react';
+import { useId, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { StatusLabel } from '../../components/StatusLabel';
 import { Icon } from '../../components/Icon';
@@ -41,6 +41,9 @@ function formatElapsed(elapsedMs: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+const HOLD_MS = 450;   // shorter presses are taps: recording continues hands-free
+const LOCK_PX = 64;    // slide this far up while holding to lock
+
 function statusText(recording: RecordingSnapshot | null): string {
   switch (recording?.status) {
     case 'connecting': return voiceCopy.connecting;
@@ -61,11 +64,42 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   const unavailable = reason !== null;
   const failed = ours && status === 'error';
 
+  // Press-and-hold: a tap records hands-free; holding records until release unless slid up onto the lock.
+  const [hold, setHold] = useState<{ y: number; at: number; dy: number; locked: boolean } | null>(null);
+  // True only between a press that started recording and the click that browsers fire right after it.
+  const pressStarted = useRef(false);
+  const canStart = !active && !unavailable && !disabled;
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    pressStarted.current = false;
+    if (!canStart || event.button !== 0 || !(event.target as Element).closest('.mic-control-button')) return;
+    if (!voice.start(context)) return;
+    pressStarted.current = true;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setHold({ y: event.clientY, at: Date.now(), dy: 0, locked: false });
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!hold || hold.locked) return;
+    const dy = Math.min(0, event.clientY - hold.y);
+    if (dy <= -LOCK_PX) { navigator.vibrate?.(12); setHold({ ...hold, dy, locked: true }); } else setHold({ ...hold, dy });
+  };
+  const onPointerUp = () => {
+    setTimeout(() => { pressStarted.current = false; }, 0);
+    if (!hold) return;
+    // Released while held and not locked: stop. Still connecting (e.g. a permission prompt): keep recording.
+    if (!hold.locked && Date.now() - hold.at >= HOLD_MS && status === 'listening') voice.stop();
+    setHold(null);
+  };
+  const holding = hold !== null && !hold.locked && active;
+  // The click that ends that press must not reach the stop button that replaced the mic under the finger.
+  const fromPress = () => { const was = pressStarted.current; pressStarted.current = false; return was; };
+
   let action: ReactNode;
-  if (active && recording) {
+  if (holding) {
+    action = <span className="mic-control-button mic-control-button--held" aria-hidden="true"><Icon name="mic" size={44} /></span>;
+  } else if (active && recording) {
     if (status === 'connecting') {
       action = (
-        <button type="button" className="mic-control-button mic-control-button--stop" onClick={voice.cancel}>
+        <button type="button" className="mic-control-button mic-control-button--stop" onClick={() => { if (!fromPress()) voice.cancel(); }}>
           <span className="mic-control-square" aria-hidden="true" />
           <span>{voiceCopy.cancel}</span>
         </button>
@@ -76,7 +110,7 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
           type="button"
           className="mic-control-button mic-control-button--stop"
           disabled={status !== 'listening' || disabled}
-          onClick={() => voice.stop()}
+          onClick={() => { if (!fromPress()) voice.stop(); }}
         >
           <span className="mic-control-square" aria-hidden="true" />
           <span>{voiceCopy.stop}</span>
@@ -91,9 +125,9 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
         aria-label={label}
         aria-describedby={unavailable ? reasonId : undefined}
         disabled={unavailable || disabled}
-        onClick={() => { voice.start(context); }}
+        onClick={() => { if (!fromPress()) voice.start(context); }}
       >
-        <Icon name="mic" size={40} />
+        <Icon name="mic" size={44} />
       </button>
     );
   }
@@ -117,10 +151,18 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
 
   return (
     <div className="mic-control" data-state={status}>
-      <div className="mic-control-stage">
+      <div className="mic-control-stage" onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onContextMenu={(event) => { if (hold) event.preventDefault(); }}>
+        {holding && <span className="mic-control-lockrail" aria-hidden="true" style={{ transform: `translateY(${hold.dy}px)` }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 15 6-6 6 6" /></svg>
+        </span>}
         {status === 'listening' && <span className="mic-control-ring" aria-hidden="true" />}
         {action}
       </div>
+      <p className="mic-control-hint" aria-hidden={active ? undefined : 'true'}>
+        {holding ? voiceCopy.holdHint : active ? (status === 'listening' ? voiceCopy.locked : '') : unavailable ? '' : voiceCopy.tapHint}
+      </p>
 
       {status === 'listening' && recording && (
         <>

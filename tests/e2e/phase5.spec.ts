@@ -86,7 +86,11 @@ test('P5 journey C: interrupted confirmations recover same draft with no automat
   await page.reload();
   await page.getByRole('button', { name: /अधूरी मुलाक़ात जारी रखें/ }).click();
   await expect(page.getByTestId('working-draft')).toHaveAttribute('data-visit-id', before.id);
+  // Phase 6 rule (p6-independent "cannot restore live consent on reload"): voice consent is asked again after a reload.
+  await expect(page.getByTestId('working-draft')).toHaveAttribute('data-phase', 'consent_required');
+  await btn(page, 'अनुमति दें').click();
   await expect(page.getByTestId('working-draft')).toHaveAttribute('data-phase', 'extracted');
+  expect((await state(page)).workingDraft.visit.bp.state).toBe('confirmed');
   expect((await state(page)).outbox).toHaveLength(0);
   await confirmSample(page);
   await btn(page, 'पुष्टि करके सेव करें').click();

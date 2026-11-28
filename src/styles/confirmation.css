@@ -1,28 +1,28 @@
 .confirmation-screen, .correction-screen { display: grid; gap: 16px; min-width: 0; }
 .confirmation-screen h1, .correction-screen h1 { scroll-margin-top: 200px; }
-.confirmation-value { font-size: 28px; line-height: 1.5; font-weight: 700; text-align: center; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.confirmation-value { font-size: 28px; line-height: 1.5; font-weight: 700; color: var(--color-ink); text-align: center; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .confirmation-value--bp { font-size: clamp(36px, 10vw, 44px); }
 .confirmation-readback { font-size: 22px; line-height: 1.65; text-align: center; }
 .confirmation-speech-note { color: var(--color-muted); font-size: 14px; }
 .confirmation-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .confirmation-actions .button { padding-inline: 10px; }
-.correction-screen input { display: block; min-width: 0; width: 100%; min-height: 56px; padding: 12px; border: 1px solid var(--color-control-border); border-radius: 12px; color: var(--color-ink); background: var(--color-surface); font: inherit; }
+.correction-screen input { display: block; min-width: 0; width: 100%; min-height: 56px; padding: 12px; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); color: var(--color-ink); background: var(--color-surface); font: inherit; }
 .correction-screen input:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 3px; }
 .correction-screen input::placeholder { color: var(--color-muted); }
 .typed-correction, .date-correction, .numeric-keypad { display: grid; gap: 12px; min-width: 0; }
-.correction-error { padding: 12px; background: var(--color-coral-soft); border: 1px solid var(--color-coral); border-radius: 12px; color: var(--color-ink); }
+.correction-error { padding: 12px; background: var(--color-coral-soft); border: 1px solid var(--color-coral); border-radius: var(--radius-control); color: var(--color-ink); }
 .correction-error svg { display: inline; margin-right: 8px; vertical-align: middle; color: var(--color-coral); }
-.correction-help { padding: 12px; background: var(--color-amber-soft); color: var(--color-amber); border-radius: 12px; }
-.correction-evidence { min-width: 0; border: 1px solid var(--color-border); border-radius: 12px; padding: 0 12px; background: var(--color-surface); }
+.correction-help { padding: 12px; background: var(--color-amber-soft); color: var(--color-amber); border-radius: var(--radius-control); }
+.correction-evidence { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-card); padding: 0 12px; background: var(--color-surface); }
 .correction-evidence summary { min-height: 56px; display: flex; align-items: center; cursor: pointer; }
 .correction-evidence p { padding-bottom: 12px; overflow-wrap: anywhere; }
 .keypad-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .keypad-slots--single { grid-template-columns: 1fr; }
-.keypad-slot { display: grid; gap: 8px; border-radius: 12px; }
+.keypad-slot { display: grid; gap: 8px; border-radius: var(--radius-control); }
 .keypad-slot input { font-size: 24px; font-variant-numeric: tabular-nums; }
 .keypad-slot.is-active input { border: 2px solid var(--color-primary); background: var(--color-primary-soft); }
-.keypad-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.keypad-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .numeric-keypad button { min-height: 64px; }
-.keypad-grid button { min-width: 0; padding: 8px; font: inherit; border: 1px solid var(--color-control-border); border-radius: 12px; background: var(--color-surface); color: var(--color-ink); }
+.keypad-grid button { min-width: 0; padding: 8px; font: inherit; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-ink); }
 .keypad-grid button:active { background: var(--color-primary-soft); }
 .keypad-grid button:disabled { color: var(--color-muted); background: var(--color-canvas); }

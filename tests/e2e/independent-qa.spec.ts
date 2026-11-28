@@ -74,7 +74,7 @@ for (const width of [320, 360, 390, 430]) {
     await assertAccessibleLayout(page);
     await page.getByRole('button', { name: /ANM डेमो/ }).click();
     await assertAccessibleLayout(page);
-    await expect(page.getByRole('button', { name: 'ASHA पर लौटें', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'ASHA मोड पर लौटें', exact: true })).toBeVisible();
   });
 }
 
@@ -96,11 +96,12 @@ test('Independent QA: approved text/control/focus color pairs meet contrast fund
     const names = ['canvas', 'surface', 'primary', 'primary-pressed', 'primary-soft', 'ink', 'muted', 'border', 'control-border', 'coral', 'coral-soft', 'amber', 'amber-soft', 'focus'];
     return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(`--color-${name}`).trim().toUpperCase()]));
   });
+  // Approved "soft black + buttercream, cobalt accent" palette (Phase 7 redesign).
   expect(palette).toEqual({
-    canvas: '#F7F8F3', surface: '#FFFFFF', primary: '#176B60', 'primary-pressed': '#11564D',
-    'primary-soft': '#DCEFE9', ink: '#18312E', muted: '#52635F', border: '#D6DFDA',
-    'control-border': '#778A84', coral: '#B64A3B', 'coral-soft': '#FBE7E2',
-    amber: '#815610', 'amber-soft': '#FFF0D3', focus: '#195CB3',
+    canvas: '#F7EFDA', surface: '#FFFAEE', primary: '#1F1D1A', 'primary-pressed': '#3A3631',
+    'primary-soft': '#E9DEC3', ink: '#1F1D1A', muted: '#5C5548', border: '#E4D7BB',
+    'control-border': '#857B6A', coral: '#A3301D', 'coral-soft': '#F6DCD2',
+    amber: '#744605', 'amber-soft': '#F1D9A6', focus: '#2F4BE8',
   });
   for (const [foreground, background] of [
     ['ink', 'canvas'], ['muted', 'canvas'], ['muted', 'surface'], ['surface', 'primary'],

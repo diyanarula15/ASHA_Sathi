@@ -2,9 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { FieldCard } from '../../components/FieldCard';
 import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
-import { captureCopy, findingContextLabels, findingLabel } from '../../i18n/capture';
+import { captureCopy, evidenceLabel, findingContextLabels, findingLabel } from '../../i18n/capture';
 import { confirmationHi } from '../../i18n/confirmation';
-import { optionalChoices, optionalQuestion, reviewCopy } from '../../i18n/review';
+import { hindiChoiceLabel, optionalChoices, optionalQuestion, reviewCopy } from '../../i18n/review';
 import type { FindingResolution, OptionalClarification, OptionalField, TargetedParseOrigin } from '../../domain/engineContracts';
 import type { VisitController, VisitSessionContext, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import { OptionalFindings } from './OptionalFindings';
@@ -105,7 +105,7 @@ function ClarificationCard({ item, context, controller, fieldVersion, unresolved
       {unresolved && <p className="review-unresolved"><Icon name="alert" size={18} /><span>{reviewCopy.stillUnresolved}</span></p>}
       {item.evidence.length > 0 && (
         <details className="capture-evidence">
-          <summary aria-label={`${label} का स्रोत देखें`}>{captureCopy.sourceText}</summary>
+          <summary aria-label={evidenceLabel(label)}>{captureCopy.sourceText}</summary>
           <ul className="capture-evidence-list">
             {item.evidence.map((text, index) => <li key={`${index}:${text}`}><p>{text}</p></li>)}
           </ul>
@@ -120,7 +120,8 @@ function ClarificationCard({ item, context, controller, fieldVersion, unresolved
             onClick={() => {
               controller.resolveFinding({
                 ...context, field: item.field, fieldVersion, concept: item.concept,
-                resolution, source: 'typed', evidence: choiceLabel,
+                // The controller parses the Hindi choice label as typed evidence, so it is sent in Hindi.
+                resolution, source: 'typed', evidence: hindiChoiceLabel(item.field, resolution) ?? choiceLabel,
               });
             }}
           >

@@ -3,6 +3,7 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { confirmationHi as copy } from '../../i18n/confirmation';
 import { voiceCopy } from '../../i18n/voice';
+import { hindiOf } from '../../i18n/locale';
 import type { RequiredField, TargetedParseOrigin } from '../../domain/engineContracts';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
 import { MicControl } from '../voice/MicControl';
@@ -41,19 +42,22 @@ function CorrectionEditor({ snapshot, controller, field, voice, synthesis }: Pro
   const busy = snapshot.phase === 'processing' || origin === null;
   const manual = snapshot.phase === 'manual_field_entry';
   const value = engine.visit[field];
-  const title = field === 'bp'
-    ? value.state === 'missing' && !snapshot.rejectedConfirmation ? copy.missingBP : copy.invalidBP
-    : field === 'monthsPregnant' ? copy.missingMonths : copy.missingDate;
+  const titleIn = (text: typeof copy) => field === 'bp'
+    ? value.state === 'missing' && !snapshot.rejectedConfirmation ? text.missingBP : text.invalidBP
+    : field === 'monthsPregnant' ? text.missingMonths : text.missingDate;
+  const title = titleIn(copy);
+  // The spoken question is always the Hindi original, whatever the interface language.
+  const spokenTitle = titleIn(hindiOf(copy));
   const speak = voice?.speak ?? synthesis?.speak;
   const cancel = voice?.cancel ?? synthesis?.cancel;
   const sessionId = snapshot.context?.sessionId;
   const promptId = origin?.requestId;
   const replay = useCallback(() => {
     if (!speak || !sessionId || document.hidden) return;
-    void speak({ sessionId, language: 'hi-IN', text: title }).catch(() => {
+    void speak({ sessionId, language: 'hi-IN', text: spokenTitle }).catch(() => {
       // The written question and every answer control remain available.
     });
-  }, [speak, sessionId, title]);
+  }, [speak, sessionId, spokenTitle]);
 
   useEffect(() => {
     if (!promptId || busy || manual || !speak) return;

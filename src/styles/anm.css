@@ -1,39 +1,39 @@
 .anm-dashboard { min-width: 0; gap: 16px; }
-.anm-topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--color-primary); border-radius: 12px; color: var(--color-primary); background: var(--color-primary-soft); }
+.anm-topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-card); color: var(--color-primary); background: var(--color-primary-soft); }
 .anm-topbar strong { font-size: 20px; }
-.anm-return { min-height: 56px; padding: 8px 12px; border: 1px solid var(--color-control-border); border-radius: 10px; color: var(--color-primary); background: var(--color-surface); font-weight: 650; }
+.anm-return { min-height: 58px; padding: 8px 12px; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); color: var(--color-primary); background: var(--color-surface); font-weight: 650; }
 .anm-disclaimer { color: var(--color-muted); }
-.anm-empty { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
+.anm-empty { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
 .anm-empty-hint { padding: 12px; border-left: 4px solid var(--color-amber); background: var(--color-amber-soft); }
 .anm-queue-section { display: grid; gap: 12px; min-width: 0; }
 .anm-queue-section > h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 21px; }
-.anm-count { display: inline-grid; min-width: 40px; min-height: 40px; place-items: center; border-radius: 99px; color: var(--color-ink); background: var(--color-surface); font-size: 18px; font-variant-numeric: tabular-nums; }
-.anm-card { display: grid; gap: 4px; min-width: 0; padding: 16px; border: 1px solid var(--color-border); border-radius: 14px; background: var(--color-surface); overflow-wrap: anywhere; }
-.anm-card--flagged { border: 2px solid var(--color-coral); border-left-width: 6px; background: var(--color-coral-soft); }
+.anm-count { display: inline-grid; min-width: 40px; min-height: 40px; place-items: center; border-radius: 999px; color: var(--color-ink); background: var(--color-surface); font-size: 18px; font-variant-numeric: tabular-nums; }
+.anm-card { display: grid; gap: 4px; min-width: 0; padding: 16px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow-wrap: anywhere; }
+.anm-card--flagged { border: 1px solid var(--color-coral); border-left-width: 6px; background: var(--color-coral-soft); }
 .anm-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .anm-card-heading h3 { font-size: 21px; }
 .anm-id { color: var(--color-muted); font-size: 16px; }
-.anm-pending-label { width: fit-content; margin: 4px 0; padding: 2px 8px; border-radius: 6px; color: var(--color-amber); background: var(--color-amber-soft); font-weight: 650; }
+.anm-pending-label { width: fit-content; margin: 4px 0; padding: 2px 12px; border-radius: 999px; color: var(--color-amber); background: var(--color-amber-soft); font-weight: 650; }
 .anm-verified-time { color: var(--color-primary); font-weight: 650; }
 .anm-card-reasons { display: grid; gap: 4px; padding: 8px 0; color: var(--color-coral); }
 .anm-card .button { margin-top: 8px; }
 .anm-section-empty { color: var(--color-muted); }
-.anm-identity { display: grid; gap: 3px; padding: 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); overflow-wrap: anywhere; }
+.anm-identity { display: grid; gap: 3px; padding: 16px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow-wrap: anywhere; }
 .anm-identity h2 { margin-bottom: 4px; }
 .anm-identity code { font-size: 14px; white-space: normal; }
 .anm-reasons { display: grid; gap: 8px; }
 .anm-flag-label { color: var(--color-coral); font-weight: 650; }
-.anm-reason { padding: 12px; border-left: 4px solid var(--color-coral); border-radius: 8px; background: var(--color-coral-soft); overflow-wrap: anywhere; }
+.anm-reason { padding: 12px; border-left: 4px solid var(--color-coral); border-radius: var(--radius-control); background: var(--color-coral-soft); overflow-wrap: anywhere; }
 .anm-reason p { margin-top: 4px; color: var(--color-muted); font-size: 16px; }
-.anm-evidence { min-width: 0; padding: 12px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); overflow-wrap: anywhere; }
-.anm-evidence summary { min-height: 56px; display: flex; align-items: center; cursor: pointer; color: var(--color-primary); font-weight: 650; }
+.anm-evidence { min-width: 0; padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); overflow-wrap: anywhere; }
+.anm-evidence summary { min-height: 58px; display: flex; align-items: center; cursor: pointer; color: var(--color-primary); font-weight: 650; }
 .anm-evidence section { padding: 12px 0; border-top: 1px solid var(--color-border); }
 .anm-evidence h3 { margin-top: 8px; font-size: 18px; }
 .anm-evidence li { margin-inline-start: 20px; }
 .anm-verify-area { display: grid; gap: 8px; }
-.anm-success { padding: 12px; border-radius: 8px; color: var(--color-primary); background: var(--color-primary-soft); font-weight: 650; }
+.anm-success { padding: 12px; border-radius: var(--radius-control); color: var(--color-primary); background: var(--color-primary-soft); font-weight: 650; }
 .anm-announcement { min-height: 28px; }
-.anm-reset-link { min-height: 56px; border: 0; background: transparent; color: var(--color-muted); text-decoration: underline; }
+.anm-reset-link { min-height: 58px; border: 0; background: transparent; color: var(--color-muted); text-decoration: underline; }
 @media (max-width: 360px) {
   .anm-topbar { grid-template-columns: 1fr; }
   .anm-return { width: 100%; }

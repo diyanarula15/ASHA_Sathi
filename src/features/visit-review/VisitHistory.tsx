@@ -1,6 +1,7 @@
 import React from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
+import { Loader } from '../../components/Loader';
 import { PatientHeader } from '../../components/PatientHeader';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { ReviewFlag } from '../../components/ReviewFlag';
@@ -8,6 +9,7 @@ import { StatusLabel } from '../../components/StatusLabel';
 import type { Visit } from '../../domain/types';
 import { en, formatDate, hi } from '../../i18n';
 import { historyCopy } from '../../i18n/history';
+import { personName } from '../../i18n/names';
 import { formatSavedTime, persistenceCopy as copy } from '../../i18n/persistence';
 import { reviewCopy } from '../../i18n/review';
 import type { PersistedSnapshot } from '../../services/persistence/contracts';
@@ -33,7 +35,7 @@ export function VisitSyncStatus({ visit, sync, canSync, onRetry }: {
   return <>
     <div className="visit-statuses">
       <StatusLabel tone="teal"><Icon name="check" size={18} />{copy.savedLocally}</StatusLabel>
-      <StatusLabel tone={synced ? 'teal' : 'amber'}><Icon name={failed ? 'alert' : 'network'} size={18} />{syncLabel}</StatusLabel>
+      <StatusLabel tone={synced ? 'teal' : 'amber'}>{syncing ? <Loader label={syncLabel} /> : <><Icon name={failed ? 'alert' : 'network'} size={18} />{syncLabel}</>}</StatusLabel>
       <StatusLabel><Icon name="people" size={18} />{reviewLabel}</StatusLabel>
     </div>
     {canRetry && <PrimaryButton variant="secondary" disabled={!canSync || sync.running} onClick={onRetry}>{copy.retrySync}</PrimaryButton>}
@@ -97,7 +99,7 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, sync, can
         {[...filteredVisits].reverse().map((visit) => {
           const beneficiary = beneficiaries.find(({ id }) => id === visit.beneficiaryId);
           return <article className="review-identity visit-history-card" key={visit.id}>
-            <h2>{beneficiary?.name ?? visit.beneficiaryId}</h2>
+            <h2>{beneficiary ? personName(beneficiary.name) : visit.beneficiaryId}</h2>
             {beneficiary && <p className="icon-row"><Icon name="home" size={20} />{hi.house} {beneficiary.householdLabel}</p>}
             <p className="small">ANC-{visit.ancStage} · <time dateTime={visit.visitDate}>{formatDate(visit.visitDate)}</time></p>
             <VisitSyncStatus visit={visit} {...statusProps} />

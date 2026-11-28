@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Visit } from '../../domain/types';
-import { formatDate } from '../../i18n';
+import { formatDate, hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
 import { anmCopy as copy } from '../../i18n/anm';
+import { intlLocale } from '../../i18n/locale';
+import { personName } from '../../i18n/names';
 import type { LocalVisitRepository, PersistedSnapshot } from '../../services/persistence/contracts';
 import { getVerificationFingerprint } from '../../services/persistence/schema';
 import { selectRemoteVisits } from '../../services/persistence/selectors';
@@ -21,7 +23,7 @@ type AnmDashboardProps = {
 
 function savedTime(value: string | null): string {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('hi-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value));
+  return new Intl.DateTimeFormat(intlLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value));
 }
 
 function oldestFirst(left: Visit, right: Visit): number {
@@ -93,10 +95,10 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
     const beneficiary = snapshot.beneficiaries.find((item) => item.id === visit.beneficiaryId);
     return <article className={`anm-card${flagged ? ' anm-card--flagged' : ''}`} key={visit.id}>
       <div className="anm-card-heading">
-        <h3>{beneficiary?.name ?? visit.beneficiaryId}</h3>
+        <h3>{beneficiary ? personName(beneficiary.name) : visit.beneficiaryId}</h3>
         <span className="anm-id">{visit.beneficiaryId}</span>
       </div>
-      <p>{copy.husband}: {beneficiary?.husbandName ?? '—'}</p>
+      <p>{copy.husband}: {beneficiary ? personName(beneficiary.husbandName) : '—'}</p>
       <p>{copy.household}: {beneficiary?.householdLabel ?? '—'}</p>
       <p>{copy.stage}: ANC-{visit.ancStage}</p>
       <p>{copy.visitDate}: <time dateTime={visit.visitDate}>{formatDate(visit.visitDate)}</time></p>
@@ -121,9 +123,9 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
       <header className="anm-topbar"><strong>{copy.heading}</strong><button type="button" className="anm-return" onClick={onReturn}>{copy.returnToAsha}</button></header>
       <button type="button" className="back-button" onClick={() => { setSelection(null); setOperation('idle'); }}>{copy.backToList}</button>
       <h1 id="anm-detail-title" tabIndex={-1}>{copy.detailTitle}</h1>
-      {beneficiary && <section className="anm-identity" aria-label="लाभार्थी की पहचान">
-        <h2>{beneficiary.name}</h2>
-        <p>{copy.husband}: {beneficiary.husbandName}</p>
+      {beneficiary && <section className="anm-identity" aria-label={copy.identityLabel}>
+        <h2>{personName(beneficiary.name)}</h2>
+        <p>{copy.husband}: {personName(beneficiary.husbandName)}</p>
         <p>{copy.household}: {beneficiary.householdLabel}</p>
         <p>{copy.stage}: ANC-{selectedVisit.ancStage}</p>
         <p>{copy.visitId}: <code>{selectedVisit.id}</code></p>
@@ -147,7 +149,7 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
           const value = selectedVisit[field];
           return <section key={field}>
             <h3>{captureCopy.labels[field]}</h3>
-            <p>{copy.source}: {value.source ? ({ browser: 'ब्राउज़र की आवाज़', sample: 'नमूना', typed: 'लिखित', keypad: 'अंकों से' } as const)[value.source] : '—'}</p>
+            <p>{copy.source}: {value.source ? copy.sourceNames[value.source] : '—'}</p>
             <p>{copy.confirmedAt}: {savedTime(value.confirmedAt)}</p>
             {value.evidence.length > 0 && <ul>{value.evidence.map((line, index) => <li key={`${field}-${index}`}>{line}</li>)}</ul>}
             {'findings' in value && value.findings && value.findings.length > 0 && <ul>
@@ -168,7 +170,7 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
           {operation === 'processing' ? copy.verifying : operation === 'failed' ? copy.retryVerify : copy.verify}
         </button>
       </div>}
-      {onReset && <button type="button" className="anm-reset-link" onClick={onReset}>डेमो रीसेट करें</button>}
+      {onReset && <button type="button" className="anm-reset-link" onClick={onReset}>{hi.reset}</button>}
     </section>;
   }
 
@@ -179,18 +181,18 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
     {remoteVisits.length === 0 && <div className="anm-empty" role="status"><strong>{copy.emptyTitle}</strong><p>{copy.emptyDescription}</p></div>}
     <section className="anm-queue-section" aria-labelledby="anm-flagged-title">
       <h2 id="anm-flagged-title">{copy.flaggedPending} <span className="anm-count">{flaggedPending.length}</span></h2>
-      {flaggedPending.length ? flaggedPending.map((visit) => card(visit, true)) : <p className="anm-section-empty">अभी कोई चिह्नित समीक्षा बाकी नहीं है।</p>}
+      {flaggedPending.length ? flaggedPending.map((visit) => card(visit, true)) : <p className="anm-section-empty">{copy.flaggedEmpty}</p>}
     </section>
     <section className="anm-queue-section" aria-labelledby="anm-other-title">
       <h2 id="anm-other-title">{copy.otherPending} <span className="anm-count">{otherPending.length}</span></h2>
-      {otherPending.length ? otherPending.map((visit) => card(visit, false)) : <p className="anm-section-empty">अभी कोई दूसरी समीक्षा बाकी नहीं है।</p>}
+      {otherPending.length ? otherPending.map((visit) => card(visit, false)) : <p className="anm-section-empty">{copy.otherEmpty}</p>}
     </section>
     <section className="anm-queue-section" aria-labelledby="anm-verified-title">
       <h2 id="anm-verified-title">{copy.verifiedHistory} <span className="anm-count">{verifiedVisits.length}</span></h2>
-      {verifiedVisits.length ? verifiedVisits.map((visit) => card(visit, false)) : <p className="anm-section-empty">अभी कोई सत्यापित मुलाक़ात नहीं है।</p>}
+      {verifiedVisits.length ? verifiedVisits.map((visit) => card(visit, false)) : <p className="anm-section-empty">{copy.verifiedEmpty}</p>}
     </section>
     {remoteVisits.length > 0 && pending.length === 0 && verifiedVisits.length === 0
       && <p className="anm-empty-hint">{copy.noSynchronizedVisits}</p>}
-    {onReset && <button type="button" className="anm-reset-link" onClick={onReset}>डेमो रीसेट करें</button>}
+    {onReset && <button type="button" className="anm-reset-link" onClick={onReset}>{hi.reset}</button>}
   </section>;
 }

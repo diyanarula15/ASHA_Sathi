@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Icon } from '../../components/Icon';
+import { Loader } from '../../components/Loader';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { StatusLabel } from '../../components/StatusLabel';
 import { PRIMARY_TRANSCRIPT } from '../../fixtures/transcripts';
@@ -76,7 +77,7 @@ export function Capture({ snapshot, controller, voice }: CaptureProps) {
         />
         <p id="capture-submit-help" className="small muted">{captureCopy.submitHelp}</p>
         {error && <p className="capture-error" role="alert">{error}</p>}
-        {processing && <p className="capture-processing" role="status">{captureCopy.processing}</p>}
+        {processing && <p className="capture-processing" role="status"><Loader label={captureCopy.processing} /></p>}
         <PrimaryButton type="submit" disabled={processing}>{captureCopy.submit}</PrimaryButton>
       </form>
 

@@ -1,4 +1,5 @@
 import type { FindingContext, FindingStatus, Source } from '../domain/types';
+import { registerCopy } from './locale';
 
 export const captureCopy = {
   captureStep: 'चरण 1 / 3 · जानकारी लिखें',
@@ -68,7 +69,81 @@ export const captureCopy = {
     FINALIZATION_BLOCKED: 'ज़रूरी जानकारी की पुष्टि बाकी है।',
     REPOSITORY_FAILED: 'जानकारी तैयार नहीं हो पाई। फिर कोशिश करें।',
   },
+  editAria: (label: string) => `${label} बदलें`,
+  evidenceAria: (label: string) => `${label} का स्रोत देखें`,
 } as const;
+
+registerCopy(captureCopy, {
+  captureStep: 'Step 1 / 3 · Write details',
+  extractionStep: 'Step 1 / 3 · Review details',
+  captureHeading: 'Visit details',
+  extractedHeading: 'Extracted details',
+  capturePrompt: 'Speak as you would tell the ANM.',
+  microphone: 'Start speaking',
+  liveUnavailable: 'Live voice is not available right now',
+  availableInputs: 'For now, continue with a sample or typed details.',
+  consentAvailableInputs: 'Live recording is not available right now. You can use a sample or type the details.',
+  transcriptLabel: 'Type the visit description',
+  transcriptPlaceholder: 'Type only made-up information…',
+  typed: 'Type it in',
+  sample: 'Try a sample',
+  submit: 'Prepare details',
+  processing: 'Preparing details…',
+  oneByOne: 'Fill in one by one',
+  inputMode: 'Input',
+  inputHelp: 'You can write in Hindi, Roman Hindi, or both.',
+  submitHelp: 'After typing, press “Prepare details”.',
+  candidateHelp: 'These details were just extracted. Confirm every important number and date.',
+  continue: 'Confirm details',
+  changeTranscript: 'Go back to the written description',
+  sourceText: 'Show source',
+  transcriptSource: 'Show original description',
+  edit: 'Change',
+  unknown: 'Not reported',
+  legacyAbsence: 'Clearly stated as absent',
+  noSymptoms: 'No symptoms',
+  noMedicines: 'No medicines given',
+  notesRead: 'Read additional details',
+  labels: {
+    bp: 'Blood pressure',
+    monthsPregnant: 'Pregnancy',
+    followUpDate: 'Next visit',
+    symptoms: 'Symptoms',
+    medicinesGiven: 'Medicines given',
+    notes: 'Additional details',
+  },
+  englishLabels: {
+    bp: 'Blood pressure',
+    monthsPregnant: 'Pregnancy duration',
+    followUpDate: 'Follow-up date',
+    symptoms: 'Symptoms',
+    medicinesGiven: 'Medicines administered',
+    notes: 'Additional notes',
+  },
+  months: 'months',
+  findingLabels: {
+    swelling: 'Swelling',
+    fever: 'Fever',
+    headache: 'Headache',
+    bleeding: 'Bleeding',
+    blurred_vision: 'Blurred vision',
+    IFA: 'IFA',
+    TT: 'TT',
+    all_symptoms_absent: 'All symptoms',
+    all_medicines_absent: 'All medicines',
+  },
+  errors: {
+    EMPTY_INPUT: 'Write the visit description or try a sample first.',
+    NO_INFORMATION: 'Could not understand the details. Try again.',
+    PARSE_FAILED: 'Could not prepare the details. Try again.',
+    INVALID_CORRECTION: 'Check the details again and enter a valid value.',
+    OPTIONAL_UNRESOLVED: 'Review the unclear details first.',
+    FINALIZATION_BLOCKED: 'Confirmation of required details is still pending.',
+    REPOSITORY_FAILED: 'Could not prepare the details. Try again.',
+  },
+  editAria: (label: string) => `Change ${label}`,
+  evidenceAria: (label: string) => `Show source for ${label}`,
+});
 
 export const inputModeLabels: Readonly<Record<Source, string>> = {
   typed: 'लिखकर भरें',
@@ -76,6 +151,13 @@ export const inputModeLabels: Readonly<Record<Source, string>> = {
   keypad: 'अंकों से भरा',
   browser: 'ब्राउज़र से आया पाठ',
 };
+
+registerCopy(inputModeLabels, {
+  typed: 'Typed',
+  sample: 'Sample',
+  keypad: 'Entered with number pad',
+  browser: 'Text from browser',
+});
 
 export const symptomStatusLabels: Readonly<Record<FindingStatus, string>> = {
   present: 'मौजूद बताया गया',
@@ -85,6 +167,14 @@ export const symptomStatusLabels: Readonly<Record<FindingStatus, string>> = {
   unresolved: 'जानकारी अभी स्पष्ट नहीं है',
 };
 
+registerCopy(symptomStatusLabels, {
+  present: 'Reported as present',
+  absent: 'Clearly not present',
+  ambiguous: 'Needs clarification',
+  not_reported: 'Not reported now',
+  unresolved: 'Details not clear yet',
+});
+
 export const medicineStatusLabels: Readonly<Record<FindingStatus, string>> = {
   present: 'दी गई बताई गई',
   absent: 'स्पष्ट रूप से नहीं दी गई',
@@ -92,6 +182,14 @@ export const medicineStatusLabels: Readonly<Record<FindingStatus, string>> = {
   not_reported: 'दी जाने की जानकारी नहीं बताई गई',
   unresolved: 'जानकारी अभी स्पष्ट नहीं है',
 };
+
+registerCopy(medicineStatusLabels, {
+  present: 'Reported as given',
+  absent: 'Clearly not given',
+  ambiguous: 'Needs clarification',
+  not_reported: 'Not reported as given',
+  unresolved: 'Details not clear yet',
+});
 
 export const findingContextLabels: Readonly<Record<FindingContext, string>> = {
   reported: '',
@@ -111,14 +209,32 @@ export const findingContextLabels: Readonly<Record<FindingContext, string>> = {
   acknowledged_unknown: 'अज्ञात रहने की बात स्वीकार की गई',
 };
 
+registerCopy(findingContextLabels, {
+  reported: '',
+  negated: '',
+  conditional: 'Said with a condition',
+  hypothetical: 'A possibility',
+  discussion: 'Only discussed',
+  instruction: 'Only an instruction was given',
+  planned: 'Planned for later',
+  historical: 'Earlier information',
+  question: 'Said as a question',
+  uncertain: 'Not certain',
+  contradictory: 'Different things were said',
+  alternative: 'More than one option was mentioned',
+  unspecified: 'Status not clearly stated',
+  clarified: 'Now clarified',
+  acknowledged_unknown: 'Acknowledged as unknown',
+});
+
 export function findingLabel(concept: string): string {
   return captureCopy.findingLabels[concept] ?? concept;
 }
 
 export function editFieldLabel(label: string): string {
-  return `${label} बदलें`;
+  return captureCopy.editAria(label);
 }
 
 export function evidenceLabel(label: string): string {
-  return `${label} का स्रोत देखें`;
+  return captureCopy.evidenceAria(label);
 }

@@ -1,5 +1,6 @@
 import type { SaveRejection, SaveRejectionCode } from '../domain/confirmation';
 import type { FindingResolution, OptionalField } from '../domain/engineContracts';
+import { hindiOf, registerCopy } from './locale';
 
 type RequiredKey = 'bp' | 'monthsPregnant' | 'followUpDate';
 
@@ -42,7 +43,50 @@ export const reviewCopy = {
   patientHeading: 'मरीज़',
   visitId: 'मुलाक़ात ID',
   returnToday: 'आज की सूची पर जाएँ',
+  symptomQuestion: (label: string) => `${label}: क्या यह लक्षण है?`,
+  medicineQuestion: (label: string) => `${label}: क्या यह दवा दी गई?`,
 } as const;
+
+registerCopy(reviewCopy, {
+  optionalStep: 'Step 3 / 3 · Symptoms and medicines',
+  optionalHeading: 'Check symptoms and medicines',
+  optionalEnglish: 'Symptoms and medicines',
+  optionalHelp: 'Anything not reported stays “Not reported”. Clear unclear items below.',
+  clarificationHeading: 'Unclear items',
+  clarificationHelp: 'Choose one option for each item. If you choose “Not sure”, the item stays unclear.',
+  stillUnresolved: 'Details are still unclear.',
+  notesLabel: 'Additional details',
+  notesUpdate: 'Update additional details',
+  cancelEdit: 'Cancel',
+  continue: 'Continue — final check',
+  optionalUnresolved: 'Clear unclear items or choose “Not sure”.',
+  finalStep: 'Step 3 / 3 · Final check',
+  finalHeading: 'Final check',
+  finalEnglish: 'Final review',
+  identityHeading: 'Patient identity',
+  requiredHeading: 'Required details',
+  flagNote: 'This is a demo review signal; it does not replace the existing referral process.',
+  ackHeading: 'Check before confirming',
+  acks: {
+    identity: 'Identity is correct',
+    record: 'Record is correct',
+    optional: 'Symptoms and medicines checked',
+    notes: 'Additional details checked',
+  },
+  finalize: 'Confirm and prepare',
+  finalizing: 'Preparing details…',
+  blockedHeading: 'Cannot be prepared yet:',
+  genericReason: 'Details still need checking.',
+  repositoryFailed: 'Could not prepare the details. Try again.',
+  receiptStep: 'Step 3 / 3 · Ready',
+  receiptHeading: 'Visit details are ready.',
+  sessionOnly: 'These details are kept only in this app session. Permanent saving and sync are not available on the phone yet.',
+  patientHeading: 'Patient',
+  visitId: 'Visit ID',
+  returnToday: "Go to today's list",
+  symptomQuestion: (label: string) => `${label}: Is this a symptom?`,
+  medicineQuestion: (label: string) => `${label}: Was this medicine given?`,
+});
 
 /** Resolution buttons per optional field; each label is also the typed evidence sent to the controller. */
 export const optionalChoices: Readonly<Record<OptionalField, ReadonlyArray<readonly [FindingResolution, string]>>> = {
@@ -50,8 +94,18 @@ export const optionalChoices: Readonly<Record<OptionalField, ReadonlyArray<reado
   medicinesGiven: [['present', 'दी गई'], ['absent', 'नहीं दी गई'], ['unresolved', 'पता नहीं']],
 };
 
+registerCopy(optionalChoices, {
+  symptoms: [['present', 'Yes, it is'], ['absent', 'No, it is not'], ['unresolved', 'Not sure']],
+  medicinesGiven: [['present', 'Given'], ['absent', 'Not given'], ['unresolved', 'Not sure']],
+});
+
+/** The Hindi label of a choice, which is what the controller parses as typed evidence. */
+export function hindiChoiceLabel(field: OptionalField, resolution: FindingResolution): string | undefined {
+  return hindiOf(optionalChoices)[field].find(([hindiResolution]) => hindiResolution === resolution)?.[1];
+}
+
 export function optionalQuestion(field: OptionalField, label: string): string {
-  return field === 'symptoms' ? `${label}: क्या यह लक्षण है?` : `${label}: क्या यह दवा दी गई?`;
+  return field === 'symptoms' ? reviewCopy.symptomQuestion(label) : reviewCopy.medicineQuestion(label);
 }
 
 const requiredCopy: Record<'missing' | 'unconfirmed' | 'invalid' | 'ambiguous' | 'mismatch', Record<RequiredKey, string>> = {
@@ -82,6 +136,34 @@ const requiredCopy: Record<'missing' | 'unconfirmed' | 'invalid' | 'ambiguous' |
   },
 };
 
+registerCopy(requiredCopy, {
+  missing: {
+    bp: 'BP still needs to be entered.',
+    monthsPregnant: 'Months of pregnancy still need to be entered.',
+    followUpDate: 'Next visit date still needs to be entered.',
+  },
+  unconfirmed: {
+    bp: 'BP still needs confirmation.',
+    monthsPregnant: 'Months of pregnancy still need confirmation.',
+    followUpDate: 'Next visit date still needs confirmation.',
+  },
+  invalid: {
+    bp: 'BP is not within the valid range; check again.',
+    monthsPregnant: 'Months of pregnancy are not within the valid range; check again.',
+    followUpDate: 'Next visit date is not valid; check again.',
+  },
+  ambiguous: {
+    bp: 'More than one BP value was found; choose the correct one.',
+    monthsPregnant: 'More than one value for months of pregnancy was found; choose the correct one.',
+    followUpDate: 'More than one next visit date was found; choose the correct one.',
+  },
+  mismatch: {
+    bp: 'Confirm the BP again.',
+    monthsPregnant: 'Confirm the months of pregnancy again.',
+    followUpDate: 'Confirm the next visit date again.',
+  },
+});
+
 const otherCopy: Partial<Record<SaveRejectionCode, string>> = {
   OPTIONAL_FIELD_UNRESOLVED: 'लक्षण/दवा की अस्पष्ट जानकारी साफ़ करें।',
   OPTIONAL_FIELD_INVALID: 'लक्षण/दवा की जानकारी फिर से जाँचें।',
@@ -94,6 +176,19 @@ const otherCopy: Partial<Record<SaveRejectionCode, string>> = {
   IDENTITY_MISMATCH: 'मरीज़ की पहचान मेल नहीं खाती; मुलाक़ात फिर से चुनें।',
   INVALID_DRAFT: 'यह मुलाक़ात अभी अंतिम जाँच के लिए तैयार नहीं है।',
 };
+
+registerCopy(otherCopy, {
+  OPTIONAL_FIELD_UNRESOLVED: 'Clear the unclear symptom or medicine details.',
+  OPTIONAL_FIELD_INVALID: 'Check the symptom or medicine details again.',
+  OPTIONAL_FIELD_UNCONFIRMED: 'Check the symptom or medicine details again.',
+  FINAL_IDENTITY_ACK_REQUIRED: 'Identity is correct; this still needs to be ticked.',
+  FINAL_RECORD_ACK_REQUIRED: 'Record is correct; this still needs to be ticked.',
+  OPTIONAL_ACK_REQUIRED: 'Confirmation of checking symptoms and medicines is still pending.',
+  NOTES_ACK_REQUIRED: 'Confirmation of checking additional details is still pending.',
+  FINAL_ACK_STALE: 'Details have changed; confirm the final check again.',
+  IDENTITY_MISMATCH: 'Patient identity does not match; choose the visit again.',
+  INVALID_DRAFT: 'This visit is not ready for the final check yet.',
+});
 
 function isRequiredKey(field: string | undefined): field is RequiredKey {
   return field === 'bp' || field === 'monthsPregnant' || field === 'followUpDate';

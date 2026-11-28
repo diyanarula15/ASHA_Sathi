@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { getRecordFingerprint, type FinalReviewInput, type SaveRejection, type SaveRejectionCode } from '../../domain/confirmation';
 import { FieldCard } from '../../components/FieldCard';
 import { Icon } from '../../components/Icon';
+import { Loader } from '../../components/Loader';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { ReviewFlag } from '../../components/ReviewFlag';
 import { hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
+import { personName } from '../../i18n/names';
 import { persistenceCopy } from '../../i18n/persistence';
 import { reviewCopy, saveReasonText } from '../../i18n/review';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
@@ -14,12 +16,15 @@ import '../../styles/review.css';
 
 type FinalReviewProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController; durable?: boolean };
 
-const ACK_ITEMS: ReadonlyArray<{ key: keyof FinalReviewInput; label: string }> = [
-  { key: 'identity', label: reviewCopy.acks.identity },
-  { key: 'record', label: reviewCopy.acks.record },
-  { key: 'optional', label: reviewCopy.acks.optional },
-  { key: 'notes', label: reviewCopy.acks.notes },
-];
+// Read at render time (called from the component), so the labels follow the interface language.
+function ackItems(): ReadonlyArray<{ key: keyof FinalReviewInput; label: string }> {
+  return [
+    { key: 'identity', label: reviewCopy.acks.identity },
+    { key: 'record', label: reviewCopy.acks.record },
+    { key: 'optional', label: reviewCopy.acks.optional },
+    { key: 'notes', label: reviewCopy.acks.notes },
+  ];
+}
 
 const ACK_REASON_CODE: Record<keyof FinalReviewInput, SaveRejectionCode> = {
   identity: 'FINAL_IDENTITY_ACK_REQUIRED',
@@ -57,10 +62,11 @@ export function FinalReview({ snapshot, controller, durable = false }: FinalRevi
   if (!context || !engine || !beneficiary) return null;
   const flags = review?.flags ?? [];
   const finalizing = phase === 'finalizing';
-  const allTicked = ACK_ITEMS.every(({ key }) => ack[key]);
+  const ackRows = ackItems();
+  const allTicked = ackRows.every(({ key }) => ack[key]);
   // Acknowledgement reasons come from the local checkboxes, so the list matches what the user sees now.
   const domainReasons = eligibility.reasons.filter((reason) => !ACK_CODES.has(reason.code));
-  const uncheckedReasons: SaveRejection[] = ACK_ITEMS
+  const uncheckedReasons: SaveRejection[] = ackRows
     .filter(({ key }) => !ack[key])
     .map(({ key }) => ({ code: ACK_REASON_CODE[key], message: '' }));
   const remaining = [...domainReasons, ...uncheckedReasons];
@@ -79,8 +85,8 @@ export function FinalReview({ snapshot, controller, durable = false }: FinalRevi
 
       <section className="review-identity" aria-labelledby="identity-title">
         <h2 id="identity-title">{reviewCopy.identityHeading}</h2>
-        <p><strong>{beneficiary.name}</strong></p>
-        <p>{hi.husband}: {beneficiary.husbandName}</p>
+        <p><strong>{personName(beneficiary.name)}</strong></p>
+        <p>{hi.husband}: {personName(beneficiary.husbandName)}</p>
         <p className="icon-row"><Icon name="home" size={20} /><span>{hi.house} {beneficiary.householdLabel}</span></p>
         <p className="small">{hi.anc} · ANC-{beneficiary.ancStage}</p>
       </section>
@@ -105,7 +111,7 @@ export function FinalReview({ snapshot, controller, durable = false }: FinalRevi
 
       <fieldset className="review-acks">
         <legend>{reviewCopy.ackHeading}</legend>
-        {ACK_ITEMS.map(({ key, label }) => (
+        {ackRows.map(({ key, label }) => (
           <label className="review-check" key={key}>
             <input
               type="checkbox"
@@ -126,7 +132,7 @@ export function FinalReview({ snapshot, controller, durable = false }: FinalRevi
         </section>
       )}
       {error === 'REPOSITORY_FAILED' && <p className="capture-error" role="alert"><Icon name="alert" />{durable ? persistenceCopy.saveFailed : reviewCopy.repositoryFailed}</p>}
-      {finalizing && <p className="capture-processing" role="status">{durable ? persistenceCopy.saving : reviewCopy.finalizing}</p>}
+      {finalizing && <p className="capture-processing" role="status"><Loader label={durable ? persistenceCopy.saving : reviewCopy.finalizing} /></p>}
 
       <div className="button-stack">
         <PrimaryButton

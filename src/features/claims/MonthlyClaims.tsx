@@ -47,7 +47,7 @@ export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
         {warning && <p className="claims-warning" id="claims-month-warning" role="alert">{t.invalidMonth}</p>}
       </header>
 
-      <section className="claims-summary" aria-label="मासिक दावा सारांश">
+      <section className="claims-summary" aria-label={t.summaryLabel}>
         {displayed.map(([key, label, value]) => (
           <div className="claims-total" key={key}>
             <span>{label}</span>
@@ -64,7 +64,7 @@ export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
         </div>
       </section>
 
-      <section className="claims-stages" aria-label="ANC चरण के अनुसार दावा">
+      <section className="claims-stages" aria-label={t.stagesLabel}>
         {stages.map((stage) => {
           const count = summary.byStage[stage];
           return (
