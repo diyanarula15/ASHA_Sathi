@@ -97,7 +97,9 @@ export function createVisitController(dependencies: VisitControllerDependencies 
   const stored = persistence?.getSnapshot();
   const storedDraft = stored?.workingDraft;
   const listeners = new Set<() => void>();
-  let snapshot = initialSnapshot(stored?.consent);
+  // A durable grant is historical evidence, not authorization for this new runtime.
+  // This also protects reload after a revocation write was denied by the browser.
+  let snapshot = initialSnapshot(stored?.consent === 'granted' ? 'unknown' : stored?.consent);
   let draftStep: PersistedWorkingDraft['step'] = storedDraft?.step ?? 'capture';
   let lastDraftKey: string | null = null;
   let pendingConsent: VoiceConsent | null = null;
@@ -110,7 +112,7 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       const engine = initializeEngine(recoveredVisit(storedDraft.visit), createId());
       snapshot = freezeClone(deriveWorkflow({
         ...snapshot, beneficiary, engine,
-        phase: draftStep === 'review' ? 'extracted' : snapshot.consent === 'unknown' ? 'consent_required' : 'ready',
+        phase: snapshot.consent === 'unknown' ? 'consent_required' : draftStep === 'review' ? 'extracted' : 'ready',
         transcriptInput: storedDraft.transcriptInput, submittedTranscript: storedDraft.submittedTranscript,
         inputMode: storedDraft.inputMode,
       }));
@@ -244,7 +246,11 @@ export function createVisitController(dependencies: VisitControllerDependencies 
         || (decision !== 'granted' && decision !== 'declined')) return false;
       cancelSpeech();
       if (!writeConsent(decision)) {
-        publish({ persistenceError: 'CONSENT_WRITE_FAILED' }, false);
+        // Manual documentation never depends on a successful permission write.
+        publish(decision === 'declined' ? {
+          consent: 'declined', phase: draftStep === 'review' ? 'extracted' : 'ready',
+          persistenceError: 'CONSENT_WRITE_FAILED',
+        } : { persistenceError: 'CONSENT_WRITE_FAILED' }, false);
         return false;
       }
       publish({
@@ -270,6 +276,11 @@ export function createVisitController(dependencies: VisitControllerDependencies 
     },
     retryPersistence() {
       if (pendingConsent === 'unknown') return controller.revokeConsent();
+      if (pendingConsent === 'declined') {
+        if (!writeConsent('declined')) return false;
+        publish({ persistenceError: null });
+        return snapshot.persistenceError === null;
+      }
       if (pendingConsent && snapshot.context) return controller.consent(pendingConsent, snapshot.context);
       if (snapshot.persistenceError !== 'DRAFT_WRITE_FAILED' || !snapshot.engine) return false;
       publish({});

@@ -11,7 +11,7 @@ import type { Visit } from '../../src/domain/types';
 import { createBeneficiaries } from '../../src/fixtures/beneficiaries';
 import { fixedClock } from '../../src/fixtures/clock';
 import { NORMAL_TRANSCRIPT, PRIMARY_TRANSCRIPT } from '../../src/fixtures/transcripts';
-import type { PersistedWorkingDraft } from '../../src/services/persistence/contracts';
+import type { LocalVisitRepository, PersistedWorkingDraft } from '../../src/services/persistence/contracts';
 import { createLocalVisitRepository, STORAGE_KEY } from '../../src/services/persistence/localRepository';
 
 const savedClock = () => new Date('2026-11-27T04:31:00.000Z');
@@ -110,6 +110,7 @@ describe('Phase 5 localStorage repository', () => {
     const storage = storageHarness();
     const repository = storage.open();
     const { candidate } = preparedFor();
+    expect(repository.saveDraft(preparedFor().working).ok).toBe(true);
     const result = await repository.accept(candidate);
     storage.setItem.mockClear();
     expect(await repository.accept(candidate)).toEqual({ ...result, duplicate: true });
@@ -232,7 +233,7 @@ describe('Phase 5 localStorage repository', () => {
   it('rejects modified or missing review fields, duplicate IDs and inconsistent saved metadata', async () => {
     const storage = storageHarness();
     const repository = storage.open();
-    await repository.accept(preparedFor().candidate);
+    await savePrepared(repository);
     const before = repository.getSnapshot()!;
     const visit = before.savedVisits[0]!;
     const corruptRecords: Visit[][] = [
@@ -271,15 +272,19 @@ describe('Phase 5 localStorage repository', () => {
     ]);
   });
 
-  it('preserves a different working draft and never lets discard remove saved visits', async () => {
+  it('rejects a candidate for a different active draft and never lets discard remove saved visits', async () => {
     const storage = storageHarness();
     const repository = storage.open();
     const { candidate, working } = preparedFor();
     const other = { ...working, visit: draftFor('visit-two', 'P05') };
     expect(repository.saveDraft(other)).toEqual({ ok: true });
     expect(repository.saveDraft(working)).toEqual({ ok: false, code: 'DRAFT_CONFLICT' });
-    expect(await repository.accept(candidate)).toMatchObject({ ok: true });
+    expect(await repository.accept(candidate)).toMatchObject({ ok: false, code: 'DRAFT_CONFLICT' });
     expect(repository.getSnapshot()?.workingDraft).toEqual(other);
+    expect(repository.discard('visit-two')).toEqual({ ok: true });
+    expect(repository.saveDraft(working)).toEqual({ ok: true });
+    expect(await repository.accept(candidate)).toMatchObject({ ok: true });
+    expect(repository.saveDraft(other)).toEqual({ ok: true });
     expect(repository.discard('visit-one')).toEqual({ ok: true });
     expect(repository.getSnapshot()?.workingDraft).toEqual(other);
     expect(repository.discard('visit-two')).toEqual({ ok: true });
@@ -290,7 +295,8 @@ describe('Phase 5 localStorage repository', () => {
   it('freezes saved data at all levels and rejects clinical mutations through the sync transaction', async () => {
     const storage = storageHarness();
     const repository = storage.open();
-    const { candidate } = preparedFor();
+    const { candidate, working } = preparedFor();
+    expect(repository.saveDraft(working).ok).toBe(true);
     await repository.accept(candidate);
     const current = repository.getSnapshot()!;
     expect(Object.isFrozen(current.savedVisits[0]?.bp.value)).toBe(true);
@@ -308,7 +314,7 @@ describe('Phase 5 localStorage repository', () => {
   it('requeues interrupted sync on reload via one write and preserves the stored snapshot if that write fails', async () => {
     const storage = storageHarness();
     const repository = storage.open();
-    await repository.accept(preparedFor().candidate);
+    await savePrepared(repository);
     expect(repository.transaction((snapshot) => ({ ...snapshot,
       savedVisits: snapshot.savedVisits.map((visit) => ({ ...visit, syncStatus: 'syncing' })),
       outbox: snapshot.outbox.map((item) => ({ ...item, attempts: 1 })),
@@ -328,7 +334,7 @@ describe('Phase 5 localStorage repository', () => {
   it('rejects synchronization transactions from before a reset, including a reset whose write failed', async () => {
     const storage = storageHarness();
     const repository = storage.open();
-    await repository.accept(preparedFor().candidate);
+    await savePrepared(repository);
     const generation = repository.getGeneration();
     const lateMutation = vi.fn((snapshot) => snapshot);
 
@@ -343,3 +349,9 @@ describe('Phase 5 localStorage repository', () => {
     expect(repository.getSnapshot()).toMatchObject({ workingDraft: null, savedVisits: [], outbox: [], remoteVisits: [] });
   });
 });
+
+async function savePrepared(repository: LocalVisitRepository) {
+  const { candidate, working } = preparedFor();
+  expect(repository.saveDraft(working).ok).toBe(true);
+  expect((await repository.accept(candidate)).ok).toBe(true);
+}

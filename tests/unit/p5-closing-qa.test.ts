@@ -11,7 +11,7 @@ import { createVisitController } from '../../src/features/visit-workflow/control
 import { createBeneficiaries } from '../../src/fixtures/beneficiaries';
 import { fixedClock } from '../../src/fixtures/clock';
 import { PRIMARY_TRANSCRIPT } from '../../src/fixtures/transcripts';
-import type { PersistedSnapshot } from '../../src/services/persistence/contracts';
+import type { LocalVisitRepository, PersistedSnapshot } from '../../src/services/persistence/contracts';
 import { createLocalVisitRepository, STORAGE_KEY } from '../../src/services/persistence/localRepository';
 import { createSimulatedRemoteAdapter, createSyncRunner, type RemoteVisitAdapter } from '../../src/services/sync';
 
@@ -205,7 +205,7 @@ describe('P5 closing QA: adversarial source-level probes', () => {
     const store = createStore();
     const tabA = createLocalVisitRepository({ storage: store.storage, clock: fixedClock });
     const tabB = createLocalVisitRepository({ storage: store.storage, clock: fixedClock });
-    expect(await tabB.accept(reviewedCandidate('visit-from-b'))).toMatchObject({ ok: true, duplicate: false });
+    expect(await acceptReviewed(tabB, 'visit-from-b')).toMatchObject({ ok: true, duplicate: false });
     expect(store.persisted().savedVisits.map((visit) => visit.id)).toEqual(['visit-from-b']);
 
     tabA.updatePreferences({ simulatedOffline: true });
@@ -236,7 +236,7 @@ describe('P5 closing QA: adversarial source-level probes', () => {
   it('FIXED (3): S1 a transient failure of the startup requeue write hides valid saved visits behind reset-only recovery', async () => {
     const store = createStore();
     const repository = createLocalVisitRepository({ storage: store.storage, clock: fixedClock });
-    expect(await repository.accept(reviewedCandidate('visit-sync'))).toMatchObject({ ok: true });
+    expect(await acceptReviewed(repository, 'visit-sync')).toMatchObject({ ok: true });
     expect(repository.transaction((snapshot) => ({
       ...snapshot,
       savedVisits: snapshot.savedVisits.map((visit) => ({ ...visit, syncStatus: 'syncing' as const })),
@@ -283,7 +283,7 @@ describe('P5 closing QA: adversarial source-level probes', () => {
   it('rejects contradictory synchronization status combinations through the validating transaction', () => {
     const store = createStore();
     const repository = createLocalVisitRepository({ storage: store.storage, clock: fixedClock });
-    return repository.accept(reviewedCandidate('visit-status')).then(() => {
+    return acceptReviewed(repository, 'visit-status').then(() => {
       const before = repository.getSnapshot();
       const badFailedNoError = (snapshot: PersistedSnapshot) => ({
         ...snapshot,
@@ -305,7 +305,7 @@ describe('P5 closing QA: adversarial source-level probes', () => {
   it('rejects duplicate outbox entries, orphan remote copies and runtime objects in the persisted snapshot', async () => {
     const store = createStore();
     const repository = createLocalVisitRepository({ storage: store.storage, clock: fixedClock });
-    await repository.accept(reviewedCandidate('visit-dup'));
+    await acceptReviewed(repository, 'visit-dup');
     const before = repository.getSnapshot();
     const visit = before!.savedVisits[0]!;
     expect(repository.transaction((snapshot) => ({ ...snapshot, outbox: [...snapshot.outbox, snapshot.outbox[0]!] })))
@@ -324,7 +324,7 @@ describe('P5 closing QA: adversarial source-level probes', () => {
   it('keeps a sync run from mutating state after reset (late remote acknowledgement is dropped)', async () => {
     const store = createStore();
     const repository = createLocalVisitRepository({ storage: store.storage, clock: fixedClock });
-    await repository.accept(reviewedCandidate('visit-late'));
+    await acceptReviewed(repository, 'visit-late');
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const remoteBase = createSimulatedRemoteAdapter(repository);
@@ -345,4 +345,11 @@ async function waitUntil(condition: () => boolean) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   expect(condition()).toBe(true);
+}
+
+function acceptReviewed(repository: LocalVisitRepository, id: string) {
+  const candidate = reviewedCandidate(id);
+  expect(repository.saveDraft({ visit: candidate.visit, transcriptInput: PRIMARY_TRANSCRIPT,
+    submittedTranscript: PRIMARY_TRANSCRIPT, inputMode: 'sample', step: 'review', updatedAt: fixedClock().toISOString() }).ok).toBe(true);
+  return repository.accept(candidate);
 }

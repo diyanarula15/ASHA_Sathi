@@ -85,7 +85,7 @@ describe('Phase 5 independent production UI checks', () => {
     expect(document.querySelectorAll('button[data-beneficiary-id]')).toHaveLength(8);
     await user.click(button(/मुलाक़ातें/));
     expect(screen.getByText(copy.queued)).toBeVisible();
-    expect(screen.queryByText(copy.reviewPending)).toBeNull();
+    expect(within(document.querySelector('.visit-statuses')!).queryByText(copy.reviewPending)).toBeNull();
     await user.click(button(copy.openDetails));
     expect(screen.getByText(original.id)).toBeVisible();
     expect(screen.getByText(/130\s*\/\s*90/)).toBeVisible();
@@ -145,6 +145,8 @@ describe('Phase 5 independent production UI checks', () => {
       render(<App clock={fixedClock} />);
       await user.click(button(/अधूरी मुलाक़ात जारी रखें/));
       expect(screen.getByTestId('working-draft')).toHaveAttribute('data-visit-id', id);
+      expect(screen.getByTestId('working-draft')).toHaveAttribute('data-phase', 'consent_required');
+      await user.click(button('अनुमति दें'));
       expect(screen.getByRole('textbox')).toHaveValue('Unsubmitted draft text');
       expect(button(/बोलना शुरू करें/)).toBeDisabled();
       expect(ctor).not.toHaveBeenCalled();

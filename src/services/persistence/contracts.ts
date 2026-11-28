@@ -30,9 +30,24 @@ export type PersistencePreferences = Readonly<{
 
 export type PersistenceErrorCode =
   | 'STORAGE_UNAVAILABLE' | 'CORRUPT_SNAPSHOT' | 'UNSUPPORTED_SCHEMA_VERSION'
-  | 'STORAGE_WRITE_FAILED' | 'INVALID_SNAPSHOT' | 'STALE_GENERATION' | 'DRAFT_CONFLICT';
+  | 'STORAGE_WRITE_FAILED' | 'STORAGE_CHANGED' | 'INVALID_SNAPSHOT' | 'STALE_GENERATION' | 'DRAFT_CONFLICT';
 
 export type PersistenceResult = { ok: true } | { ok: false; code: PersistenceErrorCode };
+
+export type VerifyVisitRequest = Readonly<{
+  visitId: string;
+  revision: number;
+  expectedGeneration: number;
+  expectedFingerprint: string;
+}>;
+
+export type VerificationErrorCode = PersistenceErrorCode
+  | 'INVALID_VERIFICATION_REQUEST' | 'VISIT_NOT_FOUND' | 'VISIT_NOT_SYNCED'
+  | 'RECORD_MISMATCH' | 'INVALID_VERIFICATION_TIME';
+
+export type VerifyVisitResult =
+  | { ok: true; visit: Visit; duplicate: boolean }
+  | { ok: false; code: VerificationErrorCode };
 
 export interface LocalVisitRepository extends TemporaryVisitRepository {
   getSnapshot(): PersistedSnapshot | null;
@@ -45,4 +60,6 @@ export interface LocalVisitRepository extends TemporaryVisitRepository {
   discard(draftId: string): PersistenceResult;
   updatePreferences(preferences: PersistencePreferences): PersistenceResult;
   reset(): PersistenceResult;
+  /** Administrative review of exactly the opened, synchronized revision. */
+  verifyVisit(request: VerifyVisitRequest): VerifyVisitResult;
 }

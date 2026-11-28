@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Phase 6 deterministic browser fixture</title></head>
+<body><div id="root"></div><script type="module">
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import App from '/src/app/App.tsx';
+  import { createLocalVisitRepository } from '/src/services/persistence/localRepository.ts';
+  import { getVerificationFingerprint } from '/src/services/persistence/schema.ts';
+  import { createVisitController } from '/src/features/visit-workflow/controller.ts';
+  import { createSyncRunner } from '/src/services/sync/index.ts';
+  import '/src/styles/index.css';
+  let instant = new Date('2026-11-28T04:30:00.000Z');
+  const clock = () => new Date(instant);
+  const repository = createLocalVisitRepository({ clock });
+  const request = (visit) => ({ visitId: visit.id, revision: visit.revision,
+    expectedGeneration: repository.getGeneration(), expectedFingerprint: getVerificationFingerprint(visit) });
+  window.phase6Fixture = {
+    repository, request,
+    setTime(value) { instant = new Date(value); },
+    async makeVisit(patientId, text) {
+      const controller = createVisitController({ persistence: repository, clock });
+      const patient = repository.getSnapshot().beneficiaries.find(({ id }) => id === patientId);
+      if (!controller.start(patient)) throw new Error('Fixture could not start authoritative draft');
+      const context = controller.getSnapshot().context;
+      if (controller.getSnapshot().phase === 'consent_required') controller.consent('declined', context);
+      await controller.submitTranscript(text, 'typed', context);
+      controller.continue(context);
+      for (let index = 0; index < 3; index++) controller.confirm({ ...controller.getSnapshot().engine.activePrompt, response: 'हाँ' });
+      controller.continue(context);
+      controller.acknowledge({ identity: true, optional: true, record: true, notes: true }, context);
+      await controller.finalize(context);
+      const receipt = controller.getSnapshot().receipt;
+      if (!receipt) throw new Error('Fixture save failed');
+      return receipt.visit.id;
+    },
+    async sync() {
+      repository.updatePreferences({ simulatedOffline: false });
+      await createSyncRunner({ repository, clock, isOnline: () => true }).run();
+    },
+  };
+  createRoot(document.getElementById('root')).render(React.createElement(App, { repository, clock }));
+</script></body></html>

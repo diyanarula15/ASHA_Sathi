@@ -34,6 +34,7 @@ export const persistenceCopy = {
 
 export function recoveryReason(error: PersistenceErrorCode | null): string {
   switch (error) {
+    case 'STORAGE_CHANGED': return 'डेमो की जानकारी बदल गई है। पेज फिर खोलकर ताज़ा जानकारी देखें।';
     case 'UNSUPPORTED_SCHEMA_VERSION': return 'सेव की गई जानकारी का संस्करण इस ऐप में नहीं खुल सकता।';
     case 'CORRUPT_SNAPSHOT':
     case 'INVALID_SNAPSHOT': return 'सेव की गई जानकारी पढ़ने लायक नहीं है।';

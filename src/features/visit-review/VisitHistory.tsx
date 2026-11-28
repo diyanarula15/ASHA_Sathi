@@ -1,3 +1,4 @@
+import React from 'react';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
 import { PatientHeader } from '../../components/PatientHeader';
@@ -6,12 +7,14 @@ import { ReviewFlag } from '../../components/ReviewFlag';
 import { StatusLabel } from '../../components/StatusLabel';
 import type { Visit } from '../../domain/types';
 import { en, formatDate, hi } from '../../i18n';
+import { historyCopy } from '../../i18n/history';
 import { formatSavedTime, persistenceCopy as copy } from '../../i18n/persistence';
 import { reviewCopy } from '../../i18n/review';
 import type { PersistedSnapshot } from '../../services/persistence/contracts';
 import type { SyncState } from '../../services/sync';
 import { VisitFieldCards } from './ClinicalFieldCards';
 import '../../styles/review.css';
+import '../../styles/history.css';
 
 export function VisitSyncStatus({ visit, sync, canSync, onRetry }: {
   visit: Visit;
@@ -21,8 +24,9 @@ export function VisitSyncStatus({ visit, sync, canSync, onRetry }: {
 }) {
   const synced = visit.syncStatus === 'synced';
   const syncing = visit.syncStatus === 'syncing' && sync.running;
-  const failed = visit.syncStatus === 'failed' || (!synced && !sync.running && sync.error !== null);
-  const canRetry = failed || (visit.syncStatus === 'syncing' && !syncing);
+  const failed = visit.syncStatus === 'failed' || (visit.syncStatus === 'syncing' && !sync.running && sync.error !== null);
+  const canRetry = failed || (visit.syncStatus === 'syncing' && !syncing)
+    || (!synced && !sync.running && sync.error !== null);
   const syncLabel = synced ? copy.synced : syncing ? copy.syncing : failed ? copy.syncFailed : copy.queued;
   const reviewLabel = visit.verificationStatus === 'verified' ? copy.reviewVerified
     : visit.verificationStatus === 'pending' ? copy.reviewPending : copy.reviewNotSubmitted;
@@ -50,6 +54,10 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, sync, can
   const visits = repositorySnapshot?.savedVisits ?? [];
   const beneficiaries = repositorySnapshot?.beneficiaries ?? [];
   const selected = visits.find(({ id }) => id === detailId);
+  const [statusFilter, setStatusFilter] = React.useState<HistoryStatus>('all');
+  const [monthFilter, setMonthFilter] = React.useState('');
+  const filteredVisits = visits.filter((visit) => matchesStatus(visit, statusFilter)
+    && (!monthFilter || visit.visitDate.startsWith(monthFilter)));
   if (selected) {
     const beneficiary = beneficiaries.find(({ id }) => id === selected.beneficiaryId);
     return <section className="review-screen" aria-labelledby="history-detail-title">
@@ -59,6 +67,7 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, sync, can
       <div className="review-identity">
         <p>{copy.visitDate} <time dateTime={selected.visitDate}>{formatDate(selected.visitDate)}</time></p>
         {selected.savedAt && <p>{copy.savedAt} <time dateTime={selected.savedAt}>{formatSavedTime(selected.savedAt)}</time></p>}
+        {selected.verifiedAt && <p>{historyCopy.verifiedAt} <time dateTime={selected.verifiedAt}>{formatSavedTime(selected.verifiedAt)}</time></p>}
         <p className="small">{reviewCopy.visitId} <span className="patient-code">{selected.id}</span></p>
       </div>
       <VisitSyncStatus visit={selected} {...statusProps} />
@@ -70,10 +79,22 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, sync, can
   return <>
     <h1 tabIndex={-1}>{hi.visits}</h1>
     <p className="english" lang="en">{en.visits}</p>
+    <div className="history-filters">
+      <label>{historyCopy.statusLabel}
+        <select aria-label={historyCopy.statusLabel} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as HistoryStatus)}>
+          {historyCopy.statusOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label>{historyCopy.monthLabel}
+        <input aria-label={historyCopy.monthLabel} type="month" value={monthFilter} onChange={(event) => setMonthFilter(event.target.value)} />
+      </label>
+    </div>
     {visits.length === 0
       ? <EmptyState title={hi.visitsEmpty} description={hi.visitsHelp} icon="visits" />
-      : <div className="visit-history-list">
-        {[...visits].reverse().map((visit) => {
+      : filteredVisits.length === 0
+        ? <EmptyState title={historyCopy.noMatches} description={historyCopy.noMatchesHelp} icon="visits" />
+        : <div className="visit-history-list">
+        {[...filteredVisits].reverse().map((visit) => {
           const beneficiary = beneficiaries.find(({ id }) => id === visit.beneficiaryId);
           return <article className="review-identity visit-history-card" key={visit.id}>
             <h2>{beneficiary?.name ?? visit.beneficiaryId}</h2>
@@ -86,4 +107,15 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, sync, can
         })}
       </div>}
   </>;
+}
+
+type HistoryStatus = 'all' | 'pendingsync' | 'failed' | 'awaitingANM' | 'verified';
+function matchesStatus(visit: Visit, status: HistoryStatus): boolean {
+  switch (status) {
+    case 'all': return true;
+    case 'pendingsync': return ['queued', 'syncing', 'failed'].includes(visit.syncStatus);
+    case 'failed': return visit.syncStatus === 'failed';
+    case 'awaitingANM': return visit.syncStatus === 'synced' && visit.verificationStatus === 'pending';
+    case 'verified': return visit.syncStatus === 'synced' && visit.verificationStatus === 'verified';
+  }
 }

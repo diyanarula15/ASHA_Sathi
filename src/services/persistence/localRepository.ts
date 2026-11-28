@@ -8,8 +8,9 @@ import type { SessionReceipt } from '../../features/visit-workflow/contracts';
 import { createBeneficiaries } from '../../fixtures/beneficiaries';
 import type {
   LocalVisitRepository, PersistedSnapshot, PersistenceErrorCode, PersistenceResult,
+  VerifyVisitResult,
 } from './contracts';
-import { isPersistedSnapshot, sameImmutableVisit } from './schema';
+import { getVerificationFingerprint, isPersistedSnapshot, sameImmutableVisit } from './schema';
 
 export const STORAGE_KEY = 'asha-sathi:v1';
 
@@ -104,6 +105,7 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
   let recoveryError: PersistenceErrorCode | null = null;
   let generation = 0;
   let writing = false;
+  let lastStoredRaw: string | null = null;
 
   function notify(): void {
     for (const listener of listeners) {
@@ -113,10 +115,20 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
   }
 
   /** The only code path that publishes a new snapshot after writing the entire value. */
-  function write(next: PersistedSnapshot, validateChange?: (committed: PersistedSnapshot) => boolean): PersistenceResult {
+  function write(next: PersistedSnapshot, validateChange?: (committed: PersistedSnapshot) => boolean, explicitReset = false): PersistenceResult {
     const committed = freezeClone(next);
     if (!isPersistedSnapshot(committed) || (validateChange && !validateChange(committed))) return failure('INVALID_SNAPSHOT');
-    try { store().setItem(STORAGE_KEY, JSON.stringify(committed)); }
+    try {
+      // Refuse a blind overwrite of a snapshot this instance has never loaded.
+      // This is a fail-closed guard, not cross-tab synchronization or merging.
+      if (!explicitReset && store().getItem(STORAGE_KEY) !== lastStoredRaw) {
+        recoveryError = 'STORAGE_CHANGED';
+        return failure('STORAGE_CHANGED');
+      }
+      const raw = JSON.stringify(committed);
+      store().setItem(STORAGE_KEY, raw);
+      lastStoredRaw = raw;
+    }
     catch { return failure('STORAGE_WRITE_FAILED'); }
     snapshot = committed;
     recoveryError = null;
@@ -127,6 +139,7 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     let raw: string | null;
     try { raw = store().getItem(STORAGE_KEY); }
     catch { recoveryError = 'STORAGE_UNAVAILABLE'; return; }
+    lastStoredRaw = raw;
     if (raw === null) {
       try {
         const result = write(seedSnapshot(clock));
@@ -187,7 +200,7 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     generation += 1;
     let result: PersistenceResult;
     writing = true;
-    try { result = write(seedSnapshot(clock)); }
+    try { result = write(seedSnapshot(clock), undefined, true); }
     catch { return failure('INVALID_SNAPSHOT'); }
     finally { writing = false; }
     if (result.ok) notify();
@@ -225,6 +238,41 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     },
     reset,
     clear() { reset(); },
+    verifyVisit(request): VerifyVisitResult {
+      try {
+        if (!request || typeof request.visitId !== 'string' || !request.visitId.trim()
+          || request.revision !== 1 || !Number.isSafeInteger(request.expectedGeneration)
+          || request.expectedGeneration < 0 || typeof request.expectedFingerprint !== 'string'
+          || !request.expectedFingerprint) return { ok: false, code: 'INVALID_VERIFICATION_REQUEST' };
+        const { visitId, revision, expectedGeneration, expectedFingerprint } = request;
+        if (expectedGeneration !== generation) return failure('STALE_GENERATION');
+        if (!snapshot) return failure(recoveryError ?? 'STORAGE_UNAVAILABLE');
+        if (!isPersistedSnapshot(snapshot)) return failure('INVALID_SNAPSHOT');
+        const local = snapshot.savedVisits.find(({ id }) => id === visitId);
+        const remote = snapshot.remoteVisits.find(({ id }) => id === visitId);
+        if (!local) return { ok: false, code: 'VISIT_NOT_FOUND' };
+        if (local.revision !== revision || (remote && remote.revision !== revision)) return { ok: false, code: 'RECORD_MISMATCH' };
+        if (!remote || local.syncStatus !== 'synced' || remote.syncStatus !== 'synced'
+          || !['pending', 'verified'].includes(local.verificationStatus)
+          || !['pending', 'verified'].includes(remote.verificationStatus)) return { ok: false, code: 'VISIT_NOT_SYNCED' };
+        if (!sameImmutableVisit(local, remote) || getVerificationFingerprint(local) !== expectedFingerprint
+          || getVerificationFingerprint(remote) !== expectedFingerprint) return { ok: false, code: 'RECORD_MISMATCH' };
+        if (local.verificationStatus === 'verified') return { ok: true, visit: local, duplicate: true };
+        const now = clock();
+        if (!Number.isFinite(now.getTime()) || now.getTime() < Date.parse(local.syncedAt!)) {
+          return { ok: false, code: 'INVALID_VERIFICATION_TIME' };
+        }
+        const verifiedAt = now.toISOString();
+        if (!isUTCInstant(verifiedAt)) return { ok: false, code: 'INVALID_VERIFICATION_TIME' };
+        const visit: Visit = { ...local, verificationStatus: 'verified', verifiedAt, verifiedRevision: revision };
+        const result = commit((state) => ({
+          ...state,
+          savedVisits: state.savedVisits.map((record) => record.id === visitId ? visit : record),
+          remoteVisits: state.remoteVisits.map((record) => record.id === visitId ? visit : record),
+        }), undefined, expectedGeneration);
+        return result.ok ? { ok: true, visit: freezeClone(visit), duplicate: false } : result;
+      } catch { return { ok: false, code: 'INVALID_VERIFICATION_REQUEST' }; }
+    },
     get(id) {
       const visit = snapshot?.savedVisits.find((record) => record.id === id);
       // A history lookup has no active confirmation session.
@@ -250,7 +298,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           return { ok: false, code: 'INVALID_TIME' };
         }
         const draft = snapshot.workingDraft;
-        if (draft?.visit.id === current.visit.id && !matchesFinalizedDraft(draft.visit, current)) return failure('DRAFT_CONFLICT');
+        if (!draft || !sameWorkingIdentity(draft.visit, current.visit)
+          || !matchesFinalizedDraft(draft.visit, current)) return failure('DRAFT_CONFLICT');
 
         const visit: Visit = {
           ...current.visit, savedAt, status: 'saved', syncStatus: 'queued', flags: review.flags, ruleVersion: review.ruleVersion,

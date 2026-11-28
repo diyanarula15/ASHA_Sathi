@@ -97,7 +97,7 @@ describe('Phase 1 shell and patient context', () => {
     await user.click(screen.getByRole('button', { name: /सेटिंग्स/ }));
     await user.click(screen.getByRole('button', { name: /ANM डेमो/ }));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('ANM');
-    await user.click(screen.getByRole('button', { name: 'ASHA पर लौटें' }));
+    await user.click(screen.getByRole('button', { name: 'ASHA मोड पर लौटें' }));
     expect(document.querySelectorAll('button[data-beneficiary-id]')).toHaveLength(8);
   });
 });

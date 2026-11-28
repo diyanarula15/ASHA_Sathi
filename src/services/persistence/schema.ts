@@ -154,6 +154,14 @@ function sameSyncedVisit(left: Visit, right: Visit): boolean {
     && left.verifiedRevision === right.verifiedRevision;
 }
 
+/** A pending detail stays identifiable on an idempotent verification retry. */
+export function getVerificationFingerprint(visit: Visit): string {
+  return JSON.stringify([
+    getRecordFingerprint({ ...visit, verificationStatus: 'pending', verifiedAt: null, verifiedRevision: null }),
+    reviewKey(visit),
+  ]);
+}
+
 export function isPersistedSnapshot(value: unknown): value is PersistedSnapshot {
   if (!hasKeys(value, ['schemaVersion', 'beneficiaries', 'workingDraft', 'savedVisits', 'outbox', 'remoteVisits', 'consent', 'settings'])) return false;
   const { schemaVersion, beneficiaries, workingDraft, savedVisits, outbox, remoteVisits, consent, settings } = value;

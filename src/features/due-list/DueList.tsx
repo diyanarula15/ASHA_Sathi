@@ -19,6 +19,7 @@ export function DueList({ beneficiaries, savedVisits, onSelect }: {
         key={beneficiary.id}
         beneficiary={beneficiary}
         completed={savedVisits.some((visit) => visit.beneficiaryId === beneficiary.id && visit.ancStage === beneficiary.ancStage)}
+        verified={savedVisits.some((visit) => visit.beneficiaryId === beneficiary.id && visit.ancStage === beneficiary.ancStage && visit.verificationStatus === 'verified')}
         onSelect={onSelect}
       />)}
     </div>

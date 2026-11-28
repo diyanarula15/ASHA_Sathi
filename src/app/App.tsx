@@ -21,6 +21,8 @@ import { Capture } from '../features/capture/Capture';
 import { ConfirmationScreen } from '../features/confirmation/ConfirmationScreen';
 import { CorrectionScreen } from '../features/confirmation/CorrectionScreen';
 import { DueList } from '../features/due-list/DueList';
+import { MonthlyClaims } from '../features/claims/MonthlyClaims';
+import { AnmDashboard } from '../features/anm/AnmDashboard';
 import { ExtractedReview } from '../features/visit-review/ExtractedReview';
 import { OptionalReview } from '../features/visit-review/OptionalReview';
 import { FinalReview } from '../features/visit-review/FinalReview';
@@ -30,7 +32,7 @@ import { createVisitController } from '../features/visit-workflow/controller';
 import type { VisitController, WorkflowPersistenceError } from '../features/visit-workflow/contracts';
 import { createVoiceCapture } from '../features/voice/voiceCapture';
 import type { VoiceCapture } from '../features/voice/contracts';
-import { en, formatDate, hi } from '../i18n';
+import { formatDate, hi } from '../i18n';
 import { persistenceCopy, recoveryReason } from '../i18n/persistence';
 import { Settings } from './Settings';
 import { useConnectivity } from './useConnectivity';
@@ -238,6 +240,10 @@ export default function App({
           <p>{persistenceCopy.recoveryHelp}</p>
           <PrimaryButton variant="danger" onClick={() => openAction('reset')}>{hi.reset}</PrimaryButton>
         </section> : <>
+        {repository?.getRecoveryError() === 'STORAGE_CHANGED' && <div className="button-stack">
+          <p role="alert">{recoveryReason('STORAGE_CHANGED')}</p>
+          <PrimaryButton variant="secondary" onClick={() => window.location.reload()}>पेज फिर खोलें</PrimaryButton>
+        </div>}
         {!dialogOpen && workflowWriteError && <div className="button-stack">
           <p className="capture-error" role="alert">{workflowWriteError}</p>
           {(workflow.persistenceError === 'DRAFT_WRITE_FAILED' || workflow.persistenceError === 'CONSENT_WRITE_FAILED')
@@ -256,14 +262,16 @@ export default function App({
           <DueList beneficiaries={beneficiaries} savedVisits={savedVisits} onSelect={selectBeneficiary} />
         </>}
         {page === 'visits' && <VisitHistory repositorySnapshot={persisted} detailId={detailId} onSelect={setDetailId} sync={sync} canSync={canSync} onRetry={retrySync} />}
-        {page === 'claim' && <><h1 tabIndex={-1}>{hi.claimHeading}</h1><p className="english" lang="en">{en.claim}</p><EmptyState title={hi.claimEmpty} description={hi.claimHelp} icon="claim" /></>}
+        {page === 'claim' && <MonthlyClaims snapshot={persisted} clock={clock} />}
         {page === 'settings' && <>
           <button type="button" className="back-button" onClick={() => setPage('today')}><Icon name="back" />{hi.back}</button>
           <Settings simulatedOffline={simulatedOffline} onToggleOffline={toggleOffline} settingsWriteFailed={settingsWriteFailed}
             pendingSync={persisted?.outbox.length} capabilities={capabilities} consent={workflow.consent}
-            onRevoke={() => { stopSpeech(); controller.revokeConsent(); }} onAnm={() => setPage('anm')} onReset={() => openAction('reset')} />
+            onRevoke={() => { stopSpeech(); controller.revokeConsent(); }} onAnm={() => { stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
         </>}
-        {page === 'anm' && <><h1 tabIndex={-1}>{hi.anmHeading}</h1><p className="english" lang="en">{en.anm}</p><EmptyState title={hi.anmEmpty} description={hi.anmHelp} icon="people" /><PrimaryButton variant="secondary" onClick={() => setPage('today')}>{hi.returnAsha}</PrimaryButton></>}
+        {page === 'anm' && (repository && persisted
+          ? <AnmDashboard repository={repository} snapshot={persisted} onReturn={() => { stopSpeech(); setPage('today'); }} onReset={() => openAction('reset')} />
+          : <><h1 tabIndex={-1}>{hi.anmHeading}</h1><EmptyState title={hi.anmEmpty} description={hi.anmHelp} icon="people" /><PrimaryButton variant="secondary" onClick={() => setPage('today')}>{hi.returnAsha}</PrimaryButton></>)}
         </>}
         <aside className="synthetic-disclaimer"><strong>{hi.synthetic} · {hi.prototype}</strong><p>{hi.syntheticDetail}</p></aside>
       </main>

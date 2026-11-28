@@ -252,7 +252,7 @@ describe('working draft recovery with the production local repository', () => {
     const reopened = boot(storage, { cancelSpeech: recognizer.cancel });
     const resumed = reopened.controller;
     const voice = attachVoice(resumed);
-    expect(resumed.getSnapshot()).toMatchObject({ phase: 'ready', consent: 'granted' });
+    expect(resumed.getSnapshot()).toMatchObject({ phase: 'consent_required', consent: 'unknown' });
     expect(voice.getState()).toMatchObject({ recording: null, listening: null, recoveredText: null });
     expect(recognizer.start).toHaveBeenCalledTimes(1);
     expect(synthesis.speak).not.toHaveBeenCalled();

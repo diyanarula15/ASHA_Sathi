@@ -45,6 +45,8 @@ async function save(repository: LocalVisitRepository, id = 'sync-visit', benefic
   state = acknowledgeFinalReview(state, { identity: true, record: true, optional: true, notes: true }, fixedClock);
   const result = validateForFinalization(state);
   if (!result.ok) throw new Error('Invalid Phase 5 test input');
+  expect(repository.saveDraft({ visit: state.visit, transcriptInput: PRIMARY_TRANSCRIPT,
+    submittedTranscript: PRIMARY_TRANSCRIPT, inputMode: 'sample', step: 'review', updatedAt: fixedClock().toISOString() }).ok).toBe(true);
   const receipt = await repository.accept(result.candidate);
   if (!receipt.ok) throw new Error(`Phase 5 test save failed: ${receipt.code}`);
   return receipt.receipt.visit;
