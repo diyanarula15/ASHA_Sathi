@@ -6,6 +6,43 @@ Phase 3 connects the engine to the guided visit workflow. Phase 4 adds browser v
 
 ## Run locally
 
+### Docker — judge startup
+
+Prerequisites: a running Docker installation with the Compose plugin and Buildx (Docker Desktop includes these), an available host port **3000**, and internet access for the first image/dependency download. No host Node.js installation, `node_modules`, build output, API key, secret, `.env` file, database or backend is required.
+
+From the repository root:
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:3000**. The container serves the compiled ASHA Sathi application through Nginx. The first application screen asks for a fictional name and a 4–10 digit demo ASHA ID, such as `1234`; this is a local demo profile, not an authenticated account or secret credential. Stop with Ctrl+C, then run `docker compose down` to remove the stopped container/network. For background operation, use `docker compose up --build -d`.
+
+The multi-stage [Dockerfile](Dockerfile) installs the committed lockfile with `npm ci`, runs the existing strict production build under Node 24.11.1, and copies only compiled output into the Nginx runtime. [docker-compose.yml](docker-compose.yml) maps host port 3000 to container port 80. [The server configuration](docker/nginx.conf) supports SPA navigation, returns 404 for missing assets, avoids caching the entry HTML and caches hashed assets. `/healthz` is available for an HTTP check.
+
+Browser data stays in that browser's localStorage, including across reloads and container restarts; no container database volume is needed. Clearing site data removes the demo records. `localhost:3000` and the development server on `localhost:5173` are different browser origins, so their saved records are separate.
+
+### Browser, voice and fallback demo
+
+Live voice uses **browser Web Speech API recognition (`hi-IN`) and browser speech synthesis**. This build does not use the Wispr Flow SDK/API or Bhashini. Use a browser with recognition support, grant the app's recording consent, then grant the browser microphone permission when prompted. Recognition/language availability varies and may require internet and vendor-side audio processing; physical Android recognition and audible Hindi TTS remain unverified. See the [browser API documentation](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition).
+
+`http://localhost:3000` is suitable for local review. Microphone access on a separate phone or a public host needs **HTTPS**; opening ordinary `http://<computer-LAN-IP>:3000` does not provide that secure origin. The microphone belongs to the browser, so Docker requires no audio-device mounts or microphone passthrough. The server does not add a policy that disables microphone access.
+
+To demonstrate without live voice:
+
+1. Enter a fictional profile, open Settings, and enable **ऑफ़लाइन डेमो** to keep a visit queued locally.
+2. Select a beneficiary, choose **लिखकर भरें**, then **नमूना चलाएँ**. Confirm each value and the final review before saving. Alternatively, type the visit or use **एक-एक जानकारी भरें** with the keypad and date control.
+3. Reload and open saved visits to see the same durable record. Disable offline simulation to allow the local simulated queue to sync.
+4. Open **ANM डेमो**, review and explicitly verify the record, then view **मासिक दावा — ड्राफ्ट**. Claim-ready counts require verification; amounts remain blank.
+
+The container does not add a real server integration, medical assessment, payment submission, offline speech or offline app-shell caching. Use synthetic data only. Initial page loading requires the running server. The final Docker build and smoke checks must be repeated in **Phase 8 after the Phase 7 changes are integrated**; Phase 7B does not replace that final gate.
+
+### Optional public HTTPS hosting
+
+The same static application can use Vite-aware hosting such as [Vercel](https://vercel.com/docs/frameworks/frontend/vite) or [Netlify](https://docs.netlify.com/build/frameworks/framework-setup-guides/vite/). Select Node 24, install with `npm ci`, build with `npm run build`, and publish `dist/`. No application environment variables or extra service are needed. The current navigation works within the SPA entry point, so no provider-specific configuration is required. This is preparation only: no public deployment, hosting account or paid infrastructure was created in Phase 7B.
+
+### Node development
+
 Use **Node.js 24 LTS** (tested 24.11.1, pinned in `.nvmrc`) and npm 11 or later. No environment variables, API keys, backend or speech SDKs are required.
 
 ```bash
