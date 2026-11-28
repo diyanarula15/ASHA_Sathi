@@ -32,8 +32,13 @@ export const voiceCopy = {
     'microphone-unavailable': 'माइक उपलब्ध नहीं है। लिखकर भरें।',
   } satisfies Record<Exclude<VoiceAvailability, 'available'>, string>,
   failure: {
-    noSpeech: 'आवाज़ साफ़ नहीं आई। फिर बोलिए।',
-    network: 'नेटवर्क टूट गया। जो सुना गया वह नीचे है; लिखकर पूरा करें।',
+    noSpeech: 'माइक चालू हुआ, लेकिन कोई बोलना नहीं सुना गया। फिर बोलिए।',
+    connection: 'माइक या आवाज़ सेवा शुरू नहीं हुई। ब्राउज़र की माइक अनुमति जाँचें और फिर कोशिश करें।',
+    serviceNotReady: 'आवाज़ सेवा ऑडियो शुरू होने से पहले रुक गई। ब्राउज़र की आवाज़ सेवा और माइक अनुमति जाँचें।',
+    serviceNotAllowed: 'यह ब्राउज़र आवाज़ सेवा की अनुमति नहीं दे रहा है। समर्थित ब्राउज़र और उसकी सेटिंग्स जाँचें।',
+    insecureContext: 'माइक के लिए localhost या HTTPS पर ऐप खोलें।',
+    startFailed: 'आवाज़ पहचान शुरू नहीं हो सकी। ब्राउज़र की माइक और आवाज़ सेवा सेटिंग्स जाँचें।',
+    network: 'आवाज़ सेवा से नेटवर्क कनेक्शन नहीं बन पाया या टूट गया। इंटरनेट और ब्राउज़र की सेवा जाँचें।',
     notAllowed: 'माइक की अनुमति नहीं मिली। लिखकर भरें।',
     audioCapture: 'माइक उपलब्ध नहीं है। लिखकर भरें।',
     fallback: 'रिकॉर्डिंग रुक गई। फिर कोशिश करें या लिखकर भरें।',
@@ -69,8 +74,13 @@ registerCopy(voiceCopy, {
     'microphone-unavailable': 'Mic is not available. Type it in.',
   },
   failure: {
-    noSpeech: 'Voice was not clear. Speak again.',
-    network: 'Network dropped. What was heard is below; finish by typing.',
+    noSpeech: 'The mic started, but no speech was detected. Speak again.',
+    connection: 'The microphone or speech service did not start. Check browser microphone permission and retry.',
+    serviceNotReady: 'The speech service ended before audio capture started. Check browser speech support and mic permission.',
+    serviceNotAllowed: 'This browser did not allow its speech service. Check browser support and settings.',
+    insecureContext: 'Open the app on localhost or HTTPS to use the microphone.',
+    startFailed: 'Speech recognition could not start. Check browser microphone and speech-service settings.',
+    network: 'The speech service could not connect or lost its network connection. Check internet and browser service availability.',
     notAllowed: 'Mic permission was not given. Type it in.',
     audioCapture: 'Mic is not available. Type it in.',
     fallback: 'Recording stopped. Try again or type it in.',
@@ -78,6 +88,11 @@ registerCopy(voiceCopy, {
 });
 
 export function failureMessage(code: RecognitionErrorCode | undefined): string {
+  if (code === 'connection-timeout') return voiceCopy.failure.connection;
+  if (code === 'service-not-ready') return voiceCopy.failure.serviceNotReady;
+  if (code === 'service-not-allowed') return voiceCopy.failure.serviceNotAllowed;
+  if (code === 'insecure-context') return voiceCopy.failure.insecureContext;
+  if (code === 'start-failed') return voiceCopy.failure.startFailed;
   if (code === 'no-speech') return voiceCopy.failure.noSpeech;
   if (code === 'network' || code === 'offline') return voiceCopy.failure.network;
   if (code === 'not-allowed') return voiceCopy.failure.notAllowed;

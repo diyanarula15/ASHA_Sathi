@@ -13,7 +13,7 @@ const months: readonly (readonly string[])[] = [
   ['november', 'nov', 'नवंबर', 'नवम्बर'], ['december', 'dec', 'दिसंबर', 'दिसम्बर'],
 ];
 const dayUnits = new Set(['din', 'दिन', 'day', 'days']);
-const weekUnits = new Set(['hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'week', 'weeks']);
+const weekUnits = new Set(['hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'saptah', 'saptaah', 'सप्ताह', 'week', 'weeks']);
 const afterWords = new Set(['baad', 'बाद', 'later']);
 
 type Reading = {
@@ -66,14 +66,26 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
 
   tokens.forEach((token, unitIndex) => {
     if (!dayUnits.has(token.text) && !weekUnits.has(token.text)) return;
-    if (!afterWords.has(tokens[unitIndex + 1]?.text ?? '')) return;
     const bounds = clauseBounds(tokens, unitIndex);
+    if (weekUnits.has(token.text) && ['agle', 'agale', 'अगले', 'next'].includes(tokens[unitIndex - 1]?.text ?? '') && contextual(unitIndex)) {
+      const words = tokens.slice(bounds.start, bounds.end).map(({ text }) => text);
+      const uncertain = words.some((word) => ['nahi', 'nahin', 'नहीं', 'not', 'maybe', 'shayad', 'शायद', '?'].includes(word));
+      add(uncertain ? null : addCalendarDays(context.draft.visitDate, 7), { start: unitIndex - 1, end: unitIndex + 1 }, uncertain);
+      return;
+    }
+    const count = numberSuffix(tokens, bounds.start, unitIndex);
+    const prefixInterval = !!count && ['after', 'in'].includes(tokens[count.start - 1]?.text ?? '') && contextual(unitIndex);
+    if (!afterWords.has(tokens[unitIndex + 1]?.text ?? '') && !prefixInterval) return;
     // A medicine schedule is not a follow-up appointment without an explicit anchor.
     if (!contextual(unitIndex) && medicines.some((medicine) => inRange(medicine, bounds))) return;
-    const count = numberSuffix(tokens, bounds.start, unitIndex);
+    // Bare interval shorthand is accepted only as the whole clause. A future medicine,
+    // symptom or unrelated activity is not an appointment without visit context.
+    if (!contextual(unitIndex) && !(count?.start === bounds.start && unitIndex + 2 === bounds.end)) return;
+    const words = tokens.slice(bounds.start, bounds.end).map(({ text }) => text);
+    const uncertain = words.some((word) => ['nahi', 'nahin', 'नहीं', 'नही', 'not', 'maybe', 'shayad', 'शायद', '?'].includes(word));
     const offset = count?.value !== null && count?.value !== undefined ? count.value * (weekUnits.has(token.text) ? 7 : 1) : NaN;
     const value = Number.isSafeInteger(offset) ? addCalendarDays(context.draft.visitDate, offset) : null;
-    add(value, { start: count?.start ?? unitIndex, end: unitIndex + 2 }, !!count?.ambiguous);
+    add(uncertain ? null : value, { start: (count?.start ?? unitIndex) - (prefixInterval ? 1 : 0), end: unitIndex + (prefixInterval ? 1 : 2) }, !!count?.ambiguous || uncertain);
   });
 
   // Direct offsets preserve original evidence even when digits are Devanagari.
@@ -108,6 +120,14 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
       const bounds = clauseBounds(tokens, month.start);
       const day = numberSuffix(tokens, bounds.start, month.start);
       const year = numberPrefix(tokens, month.end, bounds.end);
+      if (!day) {
+        const dayAfter = numberPrefix(tokens, month.end, bounds.end);
+        const yearAfter = dayAfter ? numberPrefix(tokens, dayAfter.end, bounds.end) : null;
+        add(dayAfter?.value !== null && dayAfter?.value !== undefined && yearAfter?.value !== null && yearAfter?.value !== undefined
+          ? dateValue(yearAfter.value, monthIndex + 1, dayAfter.value) : null,
+        { start: month.start, end: yearAfter?.end ?? dayAfter?.end ?? month.end }, !!dayAfter?.ambiguous || !!yearAfter?.ambiguous);
+        continue;
+      }
       add(day?.value !== null && day?.value !== undefined && year?.value !== null && year?.value !== undefined ? dateValue(year.value, monthIndex + 1, day.value) : null,
         { start: day?.start ?? month.start, end: year?.end ?? month.end }, !!day?.ambiguous || !!year?.ambiguous);
     }

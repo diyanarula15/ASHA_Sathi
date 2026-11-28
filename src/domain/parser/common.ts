@@ -71,10 +71,10 @@ export function indices(start: number, end: number): number[] {
 export type NumberMatch = TokenMatch & { value: number | null; ambiguous: boolean };
 
 /** Whole-span parsing prevents an age/dose or unknown word from becoming a BP component. */
-export function numberPrefix(tokens: readonly Token[], start: number, limit: number): NumberMatch | null {
+export function numberPrefix(tokens: readonly Token[], start: number, limit: number, parse = parseNumber): NumberMatch | null {
   let result: NumberMatch | null = null;
   for (let end = start + 1; end <= Math.min(limit, start + 8); end += 1) {
-    const parsed = parseNumber(tokenText(tokens, start, end));
+    const parsed = parse(tokenText(tokens, start, end));
     if (parsed.status === 'parsed') result = { start, end, value: parsed.value, ambiguous: false };
     else if (parsed.status === 'ambiguous') result = { start, end, value: null, ambiguous: true };
   }

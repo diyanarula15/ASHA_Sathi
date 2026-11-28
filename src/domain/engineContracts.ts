@@ -69,6 +69,8 @@ export type ParseContext = {
 /** Clinical candidates only: parser output cannot assign identity or workflow state. */
 export type ParseResult = {
   transcript: string;
+  /** Matching representation only; evidence always references transcript. */
+  normalizedTranscript?: string;
   source: Source;
   fields: CandidateFields;
   evidenceSpans: EvidenceSpan[];

@@ -85,8 +85,8 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   const onPointerUp = () => {
     setTimeout(() => { pressStarted.current = false; }, 0);
     if (!hold) return;
-    // Released while held and not locked: stop. Still connecting (e.g. a permission prompt): keep recording.
-    if (!hold.locked && Date.now() - hold.at >= HOLD_MS && status === 'listening') voice.stop();
+    // An unlocked hold ends on release even if permission/service startup is pending.
+    if (!hold.locked && Date.now() - hold.at >= HOLD_MS && (status === 'listening' || status === 'connecting')) voice.stop();
     setHold(null);
   };
   const holding = hold !== null && !hold.locked && active;
@@ -132,7 +132,7 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
     );
   }
 
-  const recovered = ours ? state.recoveredText : null;
+  const recovered = isSameContext(state.recoveredContext ?? state.listening, context) ? state.recoveredText : null;
   const recovery = recovered && (
     <div className="mic-control-recovered">
       <p className="mic-control-recovered-title">{voiceCopy.recovered}</p>
@@ -152,7 +152,7 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   return (
     <div className="mic-control" data-state={status}>
       <div className="mic-control-stage" onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onContextMenu={(event) => { if (hold) event.preventDefault(); }}>
+        onPointerUp={onPointerUp} onPointerCancel={() => { if (hold) { voice.cancel(); setHold(null); } }} onContextMenu={(event) => { if (hold) event.preventDefault(); }}>
         {holding && <span className="mic-control-lockrail" aria-hidden="true" style={{ transform: `translateY(${hold.dy}px)` }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 15 6-6 6 6" /></svg>

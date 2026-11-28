@@ -1,6 +1,8 @@
 import { interpretConfirmationResponse, type ConfirmationPrompt } from '../../domain/confirmation';
 import { normalizeText } from '../../domain/language/normalize';
 import type { RecordingSnapshot, SpeechSynthesisProvider } from '../../services/speech/contracts';
+import type { RecognitionErrorCode } from '../../services/speech/contracts';
+import { recordSpeechDiagnostic as diagnostic } from '../../services/speech/diagnostics';
 import type { VisitSessionContext, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import type {
   ListeningContext, VoiceAvailability, VoiceCapture, VoiceCaptureDependencies, VoiceCaptureState,
@@ -12,6 +14,7 @@ type Current = {
   listening: ListeningContext;
   visit: VisitSessionContext;
   settled: boolean;
+  permissionPending?: boolean;
 };
 
 type StickyAvailability = 'permission-denied' | 'microphone-unavailable';
@@ -68,7 +71,7 @@ function heardOf(snapshot: RecordingSnapshot | null): string | null {
 
 function sameState(a: VoiceCaptureState, b: VoiceCaptureState): boolean {
   return a.availability === b.availability && a.recording === b.recording && a.listening === b.listening
-    && a.visit === b.visit && a.failures === b.failures && a.recoveredText === b.recoveredText;
+    && a.visit === b.visit && a.failures === b.failures && a.recoveredText === b.recoveredText && a.recoveredContext === b.recoveredContext;
 }
 
 /**
@@ -77,6 +80,12 @@ function sameState(a: VoiceCaptureState, b: VoiceCaptureState): boolean {
  */
 export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture {
   const { recognizer, synthesis, controller, isOnline, capabilities } = deps;
+  const requestMicrophone = deps.requestMicrophone ?? (() => {
+    const mediaDevices = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices;
+    return mediaDevices?.getUserMedia
+      ? mediaDevices.getUserMedia({ audio: true })
+      : Promise.resolve(null);
+  });
   const createId = deps.createId ?? (() => crypto.randomUUID());
   const listeners = new Set<() => void>();
   let recording: RecordingSnapshot | null = null;
@@ -87,11 +96,131 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
   let recoveredText: string | null = null;
   /** The visit the recovered text was heard for; it is offered only while that visit is current. */
   let recoveredVisit: VisitSessionContext | null = null;
+  let recoveredContext: ListeningContext | null = null;
   let sticky: StickyAvailability | null = null;
   let cached: VoiceCaptureState | null = null;
+  let permissionSequence = 0;
+  let permissionTimer: ReturnType<typeof setTimeout> | null = null;
+  let removePendingListeners: (() => void) | null = null;
+  const stoppedStreams = new WeakSet<object>();
 
   function notify() {
     for (const listener of [...listeners]) listener();
+  }
+
+  function clearPendingListeners() {
+    if (permissionTimer !== null) clearTimeout(permissionTimer);
+    permissionTimer = null;
+    removePendingListeners?.();
+    removePendingListeners = null;
+  }
+
+  function stopStream(stream: { getTracks(): Array<{ stop(): void }> } | null): void {
+    if (!stream || stoppedStreams.has(stream)) return;
+    stoppedStreams.add(stream);
+    stream.getTracks().forEach((track) => track.stop());
+  }
+
+  function invalidatePermission() {
+    permissionSequence += 1;
+    clearPendingListeners();
+    if (current?.permissionPending) {
+      current = null;
+      recording = { recordingId: '', status: 'cancelled', finalText: '', interimText: '', soundDetected: null,
+        elapsedMs: 0, runCount: 0, endReason: 'cancelled', error: null };
+      notify();
+    }
+  }
+
+  function permissionFailure(error: unknown): RecordingSnapshot {
+    const name = error instanceof Error ? error.name : '';
+    const code: RecognitionErrorCode =
+      name === 'NotAllowedError' || name === 'SecurityError' ? 'not-allowed'
+        : name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'NotReadableError'
+          || name === 'TrackStartError' || name === 'AbortError' ? 'audio-capture'
+          : name === 'PermissionTimeoutError' ? 'connection-timeout'
+            : name === 'InsecureContextError' ? 'insecure-context' : 'start-failed';
+    return { recordingId: current ? `permission-${current.id}` : '', status: 'error', finalText: '', interimText: '',
+      soundDetected: null, elapsedMs: 0, runCount: 0, endReason: 'error', error: { code, recoverable: true } };
+  }
+
+  function pendingStillValid(done: Current): boolean {
+    const workflow = controller.getSnapshot();
+    return current === done && !done.settled && sameVisit(done.visit, workflow.context)
+      && isStillCurrent(done.listening, workflow) && workflow.consent === 'granted'
+      && capabilities().recognitionSupported && isOnline();
+  }
+
+  async function startAfterPermission(done: Current, id: number) {
+    const browserRequest = deps.requestMicrophone === undefined
+      && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+    if (browserRequest && typeof window !== 'undefined' && window.isSecureContext === false) {
+      if (current === done) {
+        done.permissionPending = false;
+        const failed = permissionFailure(Object.assign(new Error('insecure context'), { name: 'InsecureContextError' }));
+        recording = failed;
+        onUpdate(id)(failed);
+      }
+      return;
+    }
+
+    const attempt = ++permissionSequence;
+    diagnostic('permission-state', { status: 'prompt' });
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+    let pendingRequest: Promise<Awaited<ReturnType<typeof requestMicrophone>>>;
+    try {
+      pendingRequest = requestMicrophone();
+    } catch (error) {
+      pendingRequest = Promise.reject(error);
+    }
+    // Stop streams that resolve after cancellation, a hidden page, or the permission timeout.
+    void pendingRequest.then((stream) => {
+      if (stream && (attempt !== permissionSequence || timedOut || !pendingStillValid(done))) {
+        stopStream(stream);
+      }
+    }, () => undefined);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timeoutId = permissionTimer = setTimeout(() => {
+        timedOut = true;
+        reject(Object.assign(new Error('microphone permission timed out'), { name: 'PermissionTimeoutError' }));
+      }, 15_000);
+    });
+    try {
+      const stream = await Promise.race([pendingRequest, timeout]);
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (permissionTimer === timeoutId) permissionTimer = null;
+      if (attempt !== permissionSequence || !pendingStillValid(done)) {
+        stopStream(stream);
+        if (current === done) invalidatePermission();
+        return;
+      }
+      stopStream(stream);
+      diagnostic('permission-state', { status: 'granted' });
+      clearPendingListeners();
+      done.permissionPending = false;
+      const started = recognizer.start({ recordingId: createId(), isOnline }, onUpdate(id));
+      if (!started) {
+        if (current?.id === id && !current.settled) current = null;
+        notify();
+        return;
+      }
+      notify();
+    } catch (error) {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (permissionTimer === timeoutId) permissionTimer = null;
+      if (attempt !== permissionSequence || !pendingStillValid(done)) {
+        if (current === done) invalidatePermission();
+        return;
+      }
+      clearPendingListeners();
+      done.permissionPending = false;
+      const failed = permissionFailure(error);
+      diagnostic('permission-state', { status: failed.error?.code === 'not-allowed' ? 'denied' : 'unavailable',
+        exceptionName: error instanceof Error ? error.name : 'Error' });
+      recording = failed;
+      onUpdate(id)(failed);
+    }
   }
 
   function availability(): VoiceAvailability {
@@ -159,8 +288,11 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     const interimText = snapshot.interimText.trim();
     if (snapshot.status === 'error' || interimText) {
       const combined = [finalText, interimText].filter(Boolean).join(' ');
-      if (combined) { recoveredText = combined; recoveredVisit = done.visit; }
-      if ((!finalText || snapshot.status === 'error') && code !== 'not-allowed' && code !== 'audio-capture') countFailure(done);
+      if (combined) { recoveredText = combined; recoveredVisit = done.visit; recoveredContext = done.listening; }
+      const initializationFailure = code === 'connection-timeout' || code === 'service-not-ready'
+        || code === 'insecure-context' || code === 'service-not-allowed' || code === 'start-failed';
+      if ((!finalText || snapshot.status === 'error') && code !== 'not-allowed' && code !== 'audio-capture'
+        && !initializationFailure) countFailure(done);
       return;
     }
     if (finalText) {
@@ -192,6 +324,10 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     const wasActive = live !== null && !live.settled;
     // Read the heard text first: the recognizer may report 'cancelled' synchronously inside cancel().
     const heard = wasActive ? heardOf(recording) : null;
+    if (live?.permissionPending) {
+      permissionSequence += 1;
+      clearPendingListeners();
+    }
     current = null;
     recognizer.cancel();
     if (!live) return;
@@ -200,6 +336,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     if (heard) {
       recoveredText = heard;
       recoveredVisit = live.visit;
+      recoveredContext = live.listening;
     }
     notify();
   }
@@ -214,11 +351,15 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     return synthesis.speak(options);
   }
 
+  controller.subscribe(() => {
+    if (current?.permissionPending && !pendingStillValid(current)) invalidatePermission();
+  });
+
   function start(context: ListeningContext): boolean {
     if (availability() !== 'available') return false;
     const snapshot = controller.getSnapshot();
     const visit = snapshot.context;
-    if (!visit || recognizer.isActive() || !isStillCurrent(context, snapshot)) return false;
+    if (!visit || recognizer.isActive() || (current !== null && !current.settled) || !isStillCurrent(context, snapshot)) return false;
 
     synthesis.cancel();
     const target = targetOf(context, visit);
@@ -232,13 +373,34 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     sessionSequence += 1;
     const id = sessionSequence;
     current = { id, listening: context, visit, settled: false };
-    notify();
-    const started = recognizer.start({ recordingId: createId(), isOnline }, onUpdate(id));
-    if (!started) {
-      if (current?.id === id && !current.settled) current = null;
+    const hasPermissionApi = deps.requestMicrophone !== undefined
+      || (typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
+    if (!hasPermissionApi) {
       notify();
-      return false;
+      const started = recognizer.start({ recordingId: createId(), isOnline }, onUpdate(id));
+      if (!started) {
+        if (current?.id === id && !current.settled) current = null;
+        notify();
+        return false;
+      }
+      notify();
+      return true;
     }
+    current.permissionPending = true;
+    recording = { recordingId: `permission-${id}`, status: 'connecting', finalText: '', interimText: '',
+      soundDetected: null, elapsedMs: 0, runCount: 0, endReason: null, error: null };
+    const onHidden = () => {
+      if (typeof document !== 'undefined' && (document.visibilityState === 'hidden' || document.hidden)) invalidatePermission();
+    };
+    const onPageHide = () => invalidatePermission();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onHidden);
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide);
+    removePendingListeners = () => {
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onHidden);
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide);
+    };
+    const pending = current;
+    if (pending) void startAfterPermission(pending, id);
     notify();
     return true;
   }
@@ -259,6 +421,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
         visit: visible?.visit ?? null,
         failures: fieldFailures ?? failures,
         recoveredText: offered,
+        recoveredContext: offered ? recoveredContext : null,
       };
       if (cached && sameState(cached, next)) return cached;
       cached = next;
@@ -270,7 +433,8 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     },
     start,
     stop() {
-      recognizer.stop();
+      if (current?.permissionPending) invalidatePermission();
+      else recognizer.stop();
     },
     cancel,
     speak,

@@ -39,7 +39,8 @@ class FakeRun implements BrowserRecognitionLike {
   stop(): void { this.stops += 1; }
   abort(): void { this.aborts += 1; }
 
-  fireStart(): void { this.onstart?.(); }
+  /** Ordinary browser start includes both service startup and confirmed audio capture. */
+  fireStart(): void { this.onstart?.(); this.fireAudioStart(); }
   fireAudioStart(): void { this.onaudiostart?.(); }
   fireSoundStart(): void { this.onsoundstart?.(); }
   fireSoundEnd(): void { this.onsoundend?.(); }
@@ -110,7 +111,7 @@ describe('browser recognizer: capability and start', () => {
     expect(recognizer.start({ recordingId: 'r', isOnline: () => true }, () => undefined)).toBe(true);
     expect(engine.instances).toHaveLength(1);
     expect(engine.last()).toMatchObject({
-      lang: 'hi-IN', interimResults: true, continuous: false, maxAlternatives: 1,
+      lang: 'hi-IN', interimResults: true, continuous: false, maxAlternatives: 3,
     });
     expect(engine.last().starts).toBe(1);
     recognizer.cancel();
@@ -186,6 +187,7 @@ describe('browser recognizer: final text and interim text', () => {
     expect(engine.instances).toHaveLength(1); // restart is never synchronous
     vi.advanceTimersByTime(0);
     expect(engine.instances).toHaveLength(2);
+    expect(latest().status).toBe('connecting');
 
     engine.last().fireStart();
     endRun([['BP 130 by 90', true]]);
@@ -335,7 +337,7 @@ describe('browser recognizer: stop, cancel and restarts', () => {
       endRun([['x', false]]);
     }
     expect(engine.instances).toHaveLength(11);
-    expect(latest().status).toBe('listening');
+    expect(latest().status).toBe('connecting');
 
     engine.last().fireStart();
     endRun([['x', false]]);
@@ -351,9 +353,12 @@ describe('browser recognizer: stop, cancel and restarts', () => {
   it('stops with restart-limit after two consecutive immediate failures', () => {
     const { engine, latest, begin } = setup();
     begin();
+    engine.last().fireStart();
     engine.last().fireEnd();
     vi.advanceTimersByTime(0);
     expect(engine.instances).toHaveLength(2);
+    expect(latest().status).toBe('connecting');
+    engine.last().fireStart();
     engine.last().fireEnd();
     vi.advanceTimersByTime(0);
     expect(engine.instances).toHaveLength(2);
@@ -371,7 +376,7 @@ describe('browser recognizer: stop, cancel and restarts', () => {
     engine.last().fireEnd();
     vi.advanceTimersByTime(0);
     expect(engine.instances).toHaveLength(2);
-    expect(latest().status).toBe('listening');
+    expect(latest().status).toBe('connecting');
   });
 
   it('keeps the max-duration timer running across restarts and stops at 60 seconds', () => {
@@ -528,6 +533,7 @@ describe('browser recognizer: no-speech retry and interim recovery', () => {
     engine.last().fireEnd();
     vi.advanceTimersByTime(0);
     expect(engine.instances).toHaveLength(2);
+    engine.last().fireStart();
     engine.last().fireError('no-speech');
     engine.last().fireEnd();
     vi.advanceTimersByTime(0);
@@ -555,7 +561,7 @@ describe('browser recognizer: no-speech retry and interim recovery', () => {
     engine.last().fireStart();
     engine.last().fireResult([['BP 130 by 90', false]]);
     endRun();
-    expect(latest()).toMatchObject({ status: 'listening', interimText: '' });
+    expect(latest()).toMatchObject({ status: 'connecting', interimText: '' });
     engine.last().fireStart();
     recognizer.stop();
     engine.last().fireEnd();
@@ -583,13 +589,16 @@ describe('browser recognizer: consecutive no-speech and drop-time finals', () =>
     begin();
     engine.last().fireStart();
     endRun([['Saat mahine', true]]);
+    engine.last().fireStart();
     engine.last().fireError('no-speech');
     endRun();
+    engine.last().fireStart();
     endRun([['BP 130 by 90', true]]);
+    engine.last().fireStart();
     engine.last().fireError('no-speech');
     endRun();
     expect(engine.instances).toHaveLength(5);
-    expect(latest()).toMatchObject({ status: 'listening', finalText: 'Saat mahine BP 130 by 90' });
+    expect(latest()).toMatchObject({ status: 'connecting', finalText: 'Saat mahine BP 130 by 90' });
   });
 
   it('keeps a final delivered as the connection drops in finalText and ends offline', () => {

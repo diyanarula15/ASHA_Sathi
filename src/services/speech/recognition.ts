@@ -1,4 +1,6 @@
 import { RECOGNITION_LIMITS } from './contracts';
+import { recordSpeechDiagnostic as diagnostic } from './diagnostics';
+import { applyMedicalPhrases } from './context';
 import type {
   LiveRecognizer, RecognitionErrorCode, RecordingEndReason, RecordingSnapshot, RecordingStatus,
 } from './contracts';
@@ -52,9 +54,9 @@ export interface BrowserRecognizerDeps {
 
 /* ---------- Internal state ---------- */
 
-type TimerKey = 'max' | 'noSpeech' | 'silence' | 'restart' | 'grace';
-const ALL_TIMERS: readonly TimerKey[] = ['max', 'noSpeech', 'silence', 'restart', 'grace'];
-const RUN_TIMER_KEYS: readonly TimerKey[] = ['max', 'noSpeech', 'silence', 'restart'];
+type TimerKey = 'max' | 'connection' | 'noSpeech' | 'silence' | 'restart' | 'grace';
+const ALL_TIMERS: readonly TimerKey[] = ['max', 'connection', 'noSpeech', 'silence', 'restart', 'grace'];
+const RUN_TIMER_KEYS: readonly TimerKey[] = ['max', 'connection', 'noSpeech', 'silence', 'restart'];
 
 /** Errors after which the browser will not succeed on a retry. */
 const FATAL_CODES = new Set<string>([
@@ -70,6 +72,8 @@ interface RunState {
   noSpeech: boolean;
   ended: boolean;
   pendingInterim: Map<number, string>;
+  audioReady: boolean;
+  hintsApplied: boolean;
 }
 
 interface Session {
@@ -80,6 +84,8 @@ interface Session {
   readonly startedAt: number;
   status: RecordingStatus;
   segments: string[];
+  alternatives: Array<{ run: number; resultIndex: number; texts: string[] }>;
+  hintsDisabled: boolean;
   seen: Set<string>;
   interimText: string;
   /** Unresolved text from ended browser runs, retained for typed recovery. */
@@ -127,6 +133,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       runCount: s.runCount,
       endReason: s.endReason,
       error: s.error,
+      alternatives: s.alternatives.map((segment) => ({ ...segment, texts: [...segment.texts] })),
     };
   }
 
@@ -251,19 +258,25 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
   function requestStop(s: Session, reason: RecordingEndReason): void {
     if (active !== s || s.status === 'stopping') return;
     s.status = 'stopping';
+    diagnostic('stop-called', { run: s.runCount, status: 'stopping' });
     s.endReason = reason;
     clearTimers(s, RUN_TIMER_KEYS);
     if (!s.run) {
       finish(s, 'completed', reason, null);
       return;
     }
-    s.timers.grace = setTimeout(() => finish(s, 'completed', s.endReason, null), limits.stopGraceMs);
+    s.timers.grace = setTimeout(() => {
+      diagnostic('stop-timeout', { run: s.runCount });
+      finish(s, 'completed', s.endReason, null);
+    }, limits.stopGraceMs);
     emit(s);
     const run = s.run;
     if (active !== s || !run) return;
     try {
       run.recognition.stop();
-    } catch {
+      diagnostic('stop-returned', { run: run.id });
+    } catch (error) {
+      diagnostic('stop-threw', { run: run.id, exceptionName: error instanceof Error ? error.name : 'Error' });
       /* the grace timer still completes the session */
     }
   }
@@ -272,21 +285,37 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     const rec = run.recognition;
     const live = (): boolean => acceptRunEvent(s, run);
 
-    const onStarted = (): void => {
-      if (!live() || s.status !== 'connecting') return;
+    rec.onstart = () => {
+      if (!live()) return;
+      diagnostic('onstart', { run: run.id });
+      // Service startup does not prove that a microphone has begun capturing audio.
+    };
+    rec.onaudiostart = () => {
+      if (!live() || s.status === 'stopping' || run.audioReady) return;
+      diagnostic('onaudiostart', { run: run.id });
+      run.audioReady = true;
+      clearTimers(s, ['connection']);
       s.status = 'listening';
+      if (s.lastSpeechAt === null) {
+        s.timers.noSpeech = setTimeout(() => {
+          delete s.timers.noSpeech;
+          if (!isCurrentRun(s, run) || s.status === 'stopping' || s.lastSpeechAt !== null) return;
+          diagnostic('no-speech-timeout', { run: run.id });
+          fail(s, 'no-speech', true, 'no-speech');
+        }, limits.noSpeechMs);
+      }
       emit(s);
     };
-    rec.onstart = onStarted;
-    rec.onaudiostart = onStarted;
 
     rec.onsoundstart = (): void => {
       if (!live()) return;
+      diagnostic('onsoundstart', { run: run.id });
       s.soundDetected = true;
       emit(s);
     };
     rec.onspeechstart = (): void => {
       if (!live()) return;
+      diagnostic('onspeechstart', { run: run.id });
       s.browserNoSpeechEnds = 0;
       markSpeech(s);
       s.speechActive = true;
@@ -296,6 +325,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     };
     rec.onspeechend = (): void => {
       if (!live()) return;
+      diagnostic('onspeechend', { run: run.id });
       markSpeech(s);
       s.speechActive = false;
       s.soundDetected = false;
@@ -304,11 +334,12 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     };
     rec.onsoundend = (): void => {
       if (!live()) return;
+      diagnostic('onsoundend', { run: run.id });
       s.soundDetected = false;
       emit(s);
     };
     rec.onaudioend = (): void => {
-      live();
+      if (live()) diagnostic('onaudioend', { run: run.id });
     };
     rec.onnomatch = (): void => {
       live();
@@ -317,6 +348,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     rec.onresult = (event): void => {
       // Record text before the connectivity check: a final delivered as the link drops is kept for recovery.
       if (!isCurrentRun(s, run)) return;
+      diagnostic('onresult', { run: run.id });
       let appendedFinal = false;
       const results = event.results;
       for (let index = 0; index < results.length; index += 1) {
@@ -330,6 +362,9 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
             s.seen.add(key);
             s.segments.push(text);
             appendedFinal = true;
+            const texts = Array.from({ length: Math.min(result.length, 3) }, (_, alternative) => result[alternative]?.transcript ?? '').filter(Boolean);
+            s.alternatives.push({ run: run.id, resultIndex: index, texts });
+            if (s.alternatives.length > 100) s.alternatives.shift();
           }
           if (text) run.pendingInterim.delete(index);
         } else if (text) {
@@ -354,12 +389,21 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     rec.onerror = (event): void => {
       if (!live()) return;
       const raw = event.error;
+      diagnostic('onerror', { run: run.id, code: raw });
+      if (raw === 'phrases-not-supported' && run.hintsApplied && !s.hintsDisabled && s.status !== 'stopping') {
+        s.hintsDisabled = true;
+        clearTimers(s, ['connection', 'noSpeech']);
+        detachRun(run);
+        s.run = null;
+        try { run.recognition.abort(); } catch { /* Already ended. */ }
+        // Retry exactly once without the optional enhancement, preserving session bounds/text.
+        s.timers.restart = setTimeout(() => { delete s.timers.restart; restart(s); }, 0);
+        return;
+      }
       if (raw === 'no-speech') {
+        if (!run.audioReady) { fail(s, 'service-not-ready', true); return; }
         // Browser no-speech is a run end (one retry allowed, see onend) unless the logical timeout has elapsed.
         run.noSpeech = true;
-        if (s.lastSpeechAt === null && now() - s.startedAt >= limits.noSpeechMs) {
-          fail(s, 'no-speech', true, 'no-speech');
-        }
         return;
       }
       if (raw === 'aborted' && s.status === 'stopping') return;
@@ -371,12 +415,18 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
 
     rec.onend = (): void => {
       if (!live()) return;
+      diagnostic('onend', { run: run.id });
+      clearTimers(s, ['connection', 'noSpeech']);
       detachRun(run);
       s.run = null;
       s.speechActive = false;
       s.soundDetected = null;
       if (s.status === 'stopping') {
         finish(s, 'completed', s.endReason, null);
+        return;
+      }
+      if (!run.audioReady && !run.hadResult) {
+        fail(s, 'service-not-ready', true);
         return;
       }
       if (run.noSpeech) {
@@ -419,8 +469,9 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       recognition.lang = 'hi-IN';
       recognition.interimResults = true;
       recognition.continuous = false;
-      recognition.maxAlternatives = 1;
-    } catch {
+      recognition.maxAlternatives = 3;
+    } catch (error) {
+      diagnostic('start-threw', { run: s.runCount, exceptionName: error instanceof Error ? error.name : 'Error' });
       fail(s, 'start-failed', true);
       return;
     }
@@ -432,13 +483,32 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       noSpeech: false,
       ended: false,
       pendingInterim: new Map(),
+      audioReady: false,
+      hintsApplied: !s.hintsDisabled && applyMedicalPhrases(recognition),
     };
     s.run = run;
+    s.status = 'connecting';
     bindHandlers(s, run);
+    s.timers.connection = setTimeout(() => {
+      delete s.timers.connection;
+      if (!isCurrentRun(s, run) || run.audioReady || s.status === 'stopping') return;
+      diagnostic('connection-timeout', { run: run.id });
+      fail(s, 'connection-timeout', true);
+    }, limits.connectionMs);
+    emit(s);
+    if (active !== s || s.run !== run || active.status === 'stopping') return;
     try {
+      diagnostic('start-called', { run: run.id });
       recognition.start();
-    } catch {
-      fail(s, 'start-failed', true);
+      diagnostic('start-returned', { run: run.id });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : 'Error';
+      diagnostic('start-threw', { run: run.id, exceptionName: name });
+      const code = name === 'NotAllowedError' ? 'not-allowed'
+        : name === 'SecurityError' ? 'service-not-allowed'
+          : name === 'NotFoundError' || name === 'NotReadableError' ? 'audio-capture'
+            : name === 'NetworkError' ? 'network' : 'start-failed';
+      fail(s, code, !FATAL_CODES.has(code));
     }
   }
 
@@ -475,6 +545,8 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       startedAt,
       status: 'connecting',
       segments: [],
+      alternatives: [],
+      hintsDisabled: false,
       seen: new Set(),
       interimText: '',
       previousInterim: [],
@@ -500,11 +572,14 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       fail(s, 'offline', true);
       return false;
     }
-    s.timers.max = setTimeout(() => requestStop(s, 'max-duration'), limits.maxSessionMs);
-    s.timers.noSpeech = setTimeout(() => {
-      delete s.timers.noSpeech;
-      if (s.lastSpeechAt === null) fail(s, 'no-speech', true, 'no-speech');
-    }, limits.noSpeechMs);
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      fail(s, 'insecure-context', false);
+      return false;
+    }
+    s.timers.max = setTimeout(() => {
+      diagnostic('max-duration', { run: s.runCount });
+      requestStop(s, 'max-duration');
+    }, limits.maxSessionMs);
     s.tick = setInterval(() => tick(s), 1000);
     emit(s);
     if (active !== s) return false;
@@ -521,6 +596,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     cancel(): void {
       const s = active;
       if (!s) return;
+      diagnostic('cancel-called', { run: s.runCount });
       active = null;
       teardown(s);
       s.status = 'cancelled';
@@ -529,6 +605,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       s.soundDetected = null;
       s.speechActive = false;
       s.interimText = '';
+      diagnostic('cancelled', { run: s.runCount, status: 'cancelled' });
       emit(s);
     },
     isActive(): boolean {

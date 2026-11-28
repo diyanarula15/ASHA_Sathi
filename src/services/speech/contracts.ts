@@ -40,6 +40,8 @@ export const RECOGNITION_LIMITS = Object.freeze({
   maxSessionMs: 60_000,
   /** Silence heuristic: time since the last result or speech event, not audio-level VAD. */
   silenceMs: 3_000,
+  /** Await real audio capture readiness separately from silence/no-speech. */
+  connectionMs: 15_000,
   noSpeechMs: 8_000,
   maxRestarts: 10,
   /** A browser run that ends within this time of starting, with no result, is an immediate failure. */
@@ -55,7 +57,7 @@ export type RecordingStatus =
 export type RecognitionErrorCode =
   | 'not-allowed' | 'audio-capture' | 'no-speech' | 'network' | 'language-not-supported'
   | 'service-not-allowed' | 'aborted' | 'unsupported' | 'offline' | 'restart-limit'
-  | 'start-failed' | 'unknown'
+  | 'start-failed' | 'connection-timeout' | 'service-not-ready' | 'insecure-context' | 'unknown'
 
 export type RecordingEndReason =
   | 'stopped' | 'silence' | 'max-duration' | 'no-speech' | 'error' | 'cancelled'
@@ -74,6 +76,8 @@ export type RecordingSnapshot = Readonly<{
   runCount: number
   endReason: RecordingEndReason | null
   error: Readonly<{ code: RecognitionErrorCode; recoverable: boolean }> | null
+  /** Provider-ranked alternatives, in memory only; never chosen by clinical plausibility. */
+  alternatives?: readonly Readonly<{ run: number; resultIndex: number; texts: readonly string[] }>[]
 }>
 
 /**

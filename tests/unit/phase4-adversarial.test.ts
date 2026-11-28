@@ -464,8 +464,10 @@ describe('P4 adversarial: controlled restarts, stop and caps', () => {
     const h = harness();
     openVisit(h);
     expect(h.voice.start({ kind: 'visit_summary' })).toBe(true);
+    run().fireStart();
     run().fireEnd();
     vi.advanceTimersByTime(0);
+    run().fireStart();
     run().fireEnd();
     vi.advanceTimersByTime(10_000);
     expect(FakeRecognition.created).toHaveLength(2);
@@ -506,6 +508,7 @@ describe('P4 adversarial: timers', () => {
     const h = harness();
     openVisit(h);
     expect(h.voice.start({ kind: 'visit_summary' })).toBe(true);
+    run().fireStart();
     vi.advanceTimersByTime(7_999);
     expect(h.voice.getState().recording?.status).not.toBe('error');
     vi.advanceTimersByTime(1);
@@ -937,16 +940,19 @@ describe('Round 2 probes: pending interim, cancel recovery, no-speech counting, 
     run().fireResult([['Saat mahine', true]]);
     run().fireEnd();
     vi.advanceTimersByTime(0);
+    run().fireStart();
     run().fireError('no-speech');
     run().fireEnd();
     vi.advanceTimersByTime(0);
+    run().fireStart();
     run().fireResult([['BP 130 by 90', true]]);
     run().fireEnd();
     vi.advanceTimersByTime(0);
+    run().fireStart();
     run().fireError('no-speech');
     run().fireEnd();
     vi.advanceTimersByTime(0);
-    expect(h.voice.getState().recording?.status).toBe('listening');
+    expect(h.voice.getState().recording?.status).toBe('connecting');
     expect(FakeRecognition.created).toHaveLength(5);
   });
 
@@ -1099,9 +1105,11 @@ describe('P4 adversarial: failure counting and messages', () => {
     const h = harness();
     openVisit(h);
     expect(h.voice.start({ kind: 'visit_summary' })).toBe(true);
+    run().fireStart();
     run().fireError('no-speech');
     run().fireEnd();
     vi.advanceTimersByTime(0);
+    run().fireStart();
     run().fireError('no-speech');
     run().fireEnd();
     vi.advanceTimersByTime(0);

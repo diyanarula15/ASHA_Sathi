@@ -26,6 +26,8 @@ export type VoiceCaptureState = Readonly<{
   failures: number;
   /** Text recognized but not finalized (or cut by an error/offline); offered for explicit typed submission only. */
   recoveredText: string | null;
+  /** Original prompt for interrupted text, separate from active capture ownership. */
+  recoveredContext?: ListeningContext | null;
 }>;
 
 export interface VoiceCapture {
@@ -47,5 +49,7 @@ export type VoiceCaptureDependencies = {
   /** Actual network AND not simulated offline. */
   isOnline: () => boolean;
   capabilities: () => SpeechCapabilities;
+  /** Optional test/platform adapter. The returned stream is stopped before recognition starts. */
+  requestMicrophone?: () => Promise<{ getTracks(): Array<{ stop(): void }> }>;
   createId?: () => string;
 };

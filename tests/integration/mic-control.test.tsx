@@ -167,7 +167,7 @@ describe('MicControl failures and recovery', () => {
       listening: visitContext, failures: 2,
       recording: recording({ status: 'error', error: { code: 'no-speech', recoverable: true } }),
     }));
-    expect(screen.getByRole('status')).toHaveTextContent('आवाज़ साफ़ नहीं आई। फिर बोलिए।');
+    expect(screen.getByRole('status')).toHaveTextContent('माइक चालू हुआ, लेकिन कोई बोलना नहीं सुना गया। फिर बोलिए।');
     expect(screen.getByText('लिखकर या अंकों से भरें')).toBeVisible();
   });
 
@@ -176,7 +176,7 @@ describe('MicControl failures and recovery', () => {
       listening: visitContext, failures: 1,
       recording: recording({ status: 'error', error: { code: 'network', recoverable: true } }),
     }));
-    expect(screen.getByRole('status')).toHaveTextContent('नेटवर्क टूट गया। जो सुना गया वह नीचे है; लिखकर पूरा करें।');
+    expect(screen.getByRole('status')).toHaveTextContent('आवाज़ सेवा से नेटवर्क कनेक्शन नहीं बन पाया या टूट गया। इंटरनेट और ब्राउज़र की सेवा जाँचें।');
     expect(screen.queryByText('लिखकर या अंकों से भरें')).not.toBeInTheDocument();
   });
 

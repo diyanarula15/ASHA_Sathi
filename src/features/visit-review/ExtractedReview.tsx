@@ -20,6 +20,10 @@ export function ExtractedReview({ snapshot, controller }: ExtractedReviewProps) 
         <StatusLabel tone={snapshot.inputMode === 'sample' ? 'amber' : 'neutral'}>{inputModeLabels[snapshot.inputMode]}</StatusLabel>
       </p>
       <p className="capture-candidate-help">{captureCopy.candidateHelp}</p>
+      <details className="capture-evidence">
+        <summary>{captureCopy.transcriptSource}</summary>
+        <p>{engine.visit.transcript}</p>
+      </details>
       <ClinicalFieldCards engine={engine} onEdit={(field) => controller.editField(field, context)} />
       <div className="button-stack">
         <PrimaryButton onClick={() => controller.continue(context)}>{captureCopy.continue}</PrimaryButton>

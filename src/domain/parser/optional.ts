@@ -3,7 +3,7 @@ import { mergeFindings, summarizeFindings } from '../findings';
 import { BP_ANCHORS, FOLLOW_UP_ANCHORS, MEDICINE_ALIASES, SYMPTOM_ALIASES } from '../language/aliases';
 import { normalizeTranscript } from '../language/normalize';
 import type { FindingContext, FindingStatus, ReportedFinding } from '../types';
-import { candidate, clauseBounds, evidenceSpan, indices, missing, phraseMatches, type ParsedField, type Token, type TokenMatch } from './common';
+import { candidate, clauseBounds, evidenceSpan, indices, missing, phraseMatches, sentenceBreaks, type ParsedField, type Token, type TokenMatch } from './common';
 
 /*
  * Reusable cue sets. Every phrase is tokenized with the transcript normalizer, so Roman and
@@ -21,6 +21,7 @@ const COPULA = wordSet(COPULA_PHRASES);
 const ADMIN_PHRASES = [
   'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'administered',
   'लगाया', 'लगाई', 'लगायी', 'lagaya', 'lagayi', 'lagai', 'lag gaya',
+  'distributed', 'supplied', 'वितरित', 'received', 'mila', 'mili', 'मिला', 'मिली',
 ];
 const ADMIN_CUES = cues(ADMIN_PHRASES);
 const GIVING_GLUE = wordSet(['de', 'दे']);
@@ -30,7 +31,7 @@ const FUTURE_AUX_CUES = cues([
   'जाएगा', 'जायेगा', 'जाएगी', 'जायेंगे', 'जाएंगे',
 ]);
 /** Infinitive or future plan verbs; "kal" alone is yesterday and never a plan. */
-const PLAN_VERB_CUES = cues(['dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे', 'planned', 'planning', 'plan', 'will']);
+const PLAN_VERB_CUES = cues(['dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे', 'planned', 'planning', 'plan', 'will', 'prescribed']);
 const FUTURE_CUES = [...FUTURE_AUX_CUES, ...PLAN_VERB_CUES];
 const PROGRESSIVE_CUES = cues(['raha hai', 'rahi hai', 'rahe hai', 'rahe hain', 'रहा है', 'रही है', 'रहे हैं']);
 const COPULA_CUES = cues(COPULA_PHRASES);
@@ -53,8 +54,8 @@ const CONDITIONAL = cues([
   'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'hone par', 'hone pe', 'होने पर', 'होने पे',
   'ho to', 'ho toh', 'हो तो', 'ho jaye to', 'jab', 'जब', 'when',
 ]);
-const INSTRUCTION = cues(['batana', 'batayen', 'bataye', 'बताना', 'बताएं', 'बताएँ', 'dikhana', 'दिखाना', 'dhyan rakhna']);
-const DISCUSSION = cues(['baat', 'बात', 'baare', 'bare', 'बारे', 'samjhaya', 'समझाया', 'jaankari', 'जानकारी', 'discussed']);
+const INSTRUCTION = cues(['batana', 'batayen', 'bataye', 'बताना', 'बताएं', 'बताएँ', 'dikhana', 'दिखाना', 'dhyan rakhna', 'सलाह', 'salah', 'advice', 'advised', 'recommended']);
+const DISCUSSION = cues(['baat', 'बात', 'baare', 'bare', 'बारे', 'samjhaya', 'समझाया', 'jaankari', 'जानकारी', 'discussed', 'discuss', 'zikr', 'जिक्र', 'ज़िक्र']);
 /** Clause-interrupting cues: a predicate before one of these closes the fact it states. */
 const INTERRUPTING = [...CONDITIONAL, ...INSTRUCTION, ...DISCUSSION];
 
@@ -197,7 +198,9 @@ function classify(tokens: readonly Token[], unit: Unit, medicine: boolean): Outc
   if (attachedQuestion || has(QUESTION)) return { status: 'ambiguous', context: 'question' };
   if (has(UNCERTAIN)) return { status: 'ambiguous', context: 'uncertain' };
   if ((has(HISTORY) || has(PAST_COPULA)) && !has(CURRENT)) return { status: 'ambiguous', context: 'historical' };
-  if (unit.alternative) return { status: 'ambiguous', context: 'alternative' };
+  if (unit.alternative || segment.some((word) => ALTERNATIVES.has(word)) || ALTERNATIVES.has(tokens[unit.range.start - 1]?.text ?? '')) {
+    return { status: 'ambiguous', context: 'alternative' };
+  }
   if (has(CONDITIONAL)) return { status: 'not_reported', context: 'conditional' };
   if (has(INSTRUCTION)) return { status: 'not_reported', context: 'instruction' };
   if (has(DISCUSSION)) return { status: 'not_reported', context: 'discussion' };
@@ -205,7 +208,8 @@ function classify(tokens: readonly Token[], unit: Unit, medicine: boolean): Outc
   // passive predicate, not a completed administration.
   const completedAdmin = segment.some((_, index) => {
     const end = cueEndAt(segment, index, ADMIN_CUES);
-    return end !== null && cueEndAt(segment, end, FUTURE_AUX_CUES) === null;
+    const englishFuture = segment[index - 1] === 'will' || (segment[index - 1] === 'be' && segment[index - 2] === 'will');
+    return end !== null && !englishFuture && cueEndAt(segment, end, FUTURE_AUX_CUES) === null;
   });
   if (medicine && completedAdmin && has(FUTURE_CUES)) return { status: 'ambiguous', context: 'contradictory' };
   if (medicine && has(FUTURE_CUES)) return { status: 'not_reported', context: 'planned' };
@@ -261,6 +265,16 @@ function parseOptional(field: 'symptoms' | 'medicinesGiven', transcript: string,
     general: group.members[0]!.general,
   }));
   const outcomes: Outcome[] = units.map((unit) => classify(tokens, unit, medicine));
+  // Repeated predicates do not turn an either/or into two established facts.
+  for (let index = 1; index < units.length; index += 1) {
+    const previous = units[index - 1]!;
+    const current = units[index]!;
+    const between = tokens.slice(previous.members.at(-1)!.end, current.members[0]!.start);
+    if (between.some(({ text }) => ALTERNATIVES.has(text)) && !between.some(({ text }) => sentenceBreaks.has(text))) {
+      outcomes[index - 1] = { status: 'ambiguous', context: 'alternative' };
+      outcomes[index] = { status: 'ambiguous', context: 'alternative' };
+    }
+  }
 
   units.forEach((unit, index) => {
     const outcome = outcomes[index]!;

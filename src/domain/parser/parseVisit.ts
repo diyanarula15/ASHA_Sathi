@@ -3,7 +3,7 @@ import type {
   TargetedParseOrigin, TargetedParseResult,
 } from '../engineContracts';
 import { isISODate } from '../date';
-import { normalizeTranscript } from '../language/normalize';
+import { normalizeMedicalTranscript } from '../language/medical';
 import { parseBP, parsePregnancy } from './clinical';
 import { missing, residualNotes, type ParsedField } from './common';
 import { parseFollowUp } from './followUp';
@@ -13,7 +13,7 @@ type ParsedFields = { [K in ClinicalField]: ParsedField<ClinicalValues[K]> };
 
 function parse(transcript: string, context: ParseContext, target?: ClinicalField): ParseResult {
   if (!isISODate(context.draft.visitDate)) throw new RangeError('Parser requires a valid ISO visit date.');
-  const { tokens } = normalizeTranscript(transcript);
+  const { tokens, text: normalizedTranscript } = normalizeMedicalTranscript(transcript);
   const results: ParsedFields = {
     bp: !target || target === 'bp' ? parseBP(transcript, tokens, context, target === 'bp') : missing(),
     monthsPregnant: !target || target === 'monthsPregnant' ? parsePregnancy(transcript, tokens, context, target === 'monthsPregnant') : missing(),
@@ -31,6 +31,7 @@ function parse(transcript: string, context: ParseContext, target?: ClinicalField
   };
   return {
     transcript,
+    normalizedTranscript,
     source: context.source,
     fields,
     evidenceSpans: Object.values(results).flatMap(({ spans }) => spans).sort((a, b) => a.start - b.start || a.end - b.end),

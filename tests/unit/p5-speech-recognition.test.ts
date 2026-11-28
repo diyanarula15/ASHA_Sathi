@@ -4,12 +4,16 @@ import type { RecordingSnapshot } from '../../src/services/speech/contracts';
 
 class BrowserRun {
   static current: BrowserRecognitionLike;
+  onstart: (() => void) | null = null;
+  onaudiostart: (() => void) | null = null;
   constructor() {
     BrowserRun.current = this as unknown as BrowserRecognitionLike;
   }
-  start() {}
+  start() { this.fireStart(); }
   stop() { BrowserRun.current.onend?.(); }
   abort() {}
+  fireStart() { this.onstart?.(); this.fireAudioStart(); }
+  fireAudioStart() { this.onaudiostart?.(); }
 }
 
 function result(...segments: [string, boolean][]) {

@@ -45,6 +45,9 @@ export function OptionalReview({ snapshot, controller }: OptionalReviewProps) {
               onEdit={() => { controller.editField(field, context); }}
             >
               <OptionalFindings field={field} value={value} />
+              {field === 'medicinesGiven' && value.state === 'missing' && snapshot.editingField !== field && (
+                <p className="small muted">{reviewCopy.missingMedicineQuestion}</p>
+              )}
               {snapshot.editingField === field && (
                 <OptionalCorrection field={field} origin={origin} busy={busy} context={context} controller={controller} />
               )}
