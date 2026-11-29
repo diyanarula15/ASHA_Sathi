@@ -29,13 +29,13 @@ export const SYMPTOM_ALIASES = freezeAliases<SymptomCode>({
 export const MEDICINE_ALIASES = freezeAliases<MedicineCode>({
   IFA: [
     'ifa', 'आईएफए', 'आई एफ ए', 'iron folic acid', 'iron and folic acid',
-    'आयरन फोलिक एसिड', 'आयरन और फोलिक एसिड', 'आयरन की गोली',
+    'आयरन फोलिक एसिड', 'आयरन फोलिक ऐसिड', 'आयरन और फोलिक एसिड', 'आयरन और फोलिक ऐसिड', 'आयरन की गोली',
     'आयरन की गोलियां', 'आयरन की गोलियाँ', 'आयरन गोली', 'आयरन टैबलेट',
     'iron ki goli', 'iron goli', 'आयरन दवा',
-    'iron tablet', 'iron tablets', 'folic acid', 'फोलिक एसिड',
+    'iron tablet', 'iron tablets', 'folic acid', 'फोलिक एसिड', 'फोलिक ऐसिड', 'फोलिक ऐसी',
   ],
   TT: [
-    'tt', 'टीटी', 'टी टी', 'tetanus', 'टिटनेस',
+    'tt', 'टीटी', 'टी टी', 'tetanus', 'टिटनेस', 'तितनेस', 'तितनेश',
     'टीटी का टीका', 'टी टी का टीका', 'tt का टीका', 'टिटनेस का टीका',
     'tt ka teeka', 'tt teeka', 'टिटनस',
     'तिथि का टीका', 'तिथि का पहला टीका', 'तिथि का दूसरा टीका',
@@ -44,14 +44,14 @@ export const MEDICINE_ALIASES = freezeAliases<MedicineCode>({
 });
 
 export const MONTH_UNITS: readonly string[] = Object.freeze([
-  'mahine', 'mahina', 'mahino', 'mahiney', 'महीने', 'महीना', 'महीनों', 'माह', 'month', 'months',
+  'mahine', 'mahina', 'mahino', 'mahiney', 'महीने', 'महीना', 'महीनों', 'माह', 'month', 'months', 'मंथ', 'मंथ्स',
 ]);
 
 export const BP_ANCHORS: readonly string[] = Object.freeze(['bp', 'बीपी', 'बी पी', 'blood pressure', 'ब्लड प्रेशर']);
 
 export const FOLLOW_UP_ANCHORS: readonly string[] = Object.freeze([
   'follow-up', 'follow up', 'followup', 'फॉलो-अप', 'फॉलो अप',
-  'अगली मुलाक़ात', 'अगली मुलाकात', 'agli mulakat',
+  'अगली मुलाक़ात', 'अगली मुलाकात', 'अगली मुलाकद', 'agli mulakat',
   'agli mulaqat', 'agli baar', 'अगली बार', 'फिर मिलना', 'फिर मिलने', 'phir milna', 'phir milne',
   'dobara aana', 'दुबारा आना', 'दोबारा आना', 'review visit', 'next visit', 'फॉलोअप', 'फॉलो अप',
   'come after', 'come back', 'return after', 'phir aana', 'फिर आना', 'वापस आना', 'अगली जांच', 'अगली जाँच',

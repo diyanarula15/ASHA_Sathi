@@ -90,6 +90,7 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, initialMo
     const memory = selectPatientMemory(selected.beneficiaryId, visits, selected.visitDate, {
       excludeVisitId: selected.id,
       beforeSavedAt: selected.savedAt,
+      beforeCreatedAt: selected.createdAt,
     });
     const prevVisit = memory.latest
       ? visits.find((item) => item.id === memory.latest?.visitId && item.status === 'saved')

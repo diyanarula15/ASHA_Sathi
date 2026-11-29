@@ -233,9 +233,9 @@ describe('P1 + P2 Independent Adversarial QA', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(/सुनीता देवी · पति: रमेश · घर 12/);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'चुनें' }));
 
-    // Consent sheet on first visit -> grant consent
-    fireEvent.click(screen.getByRole('button', { name: 'अनुमति दें' }));
+    // Voice consent already granted via Settings dictation -> enters Capture directly
     expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P01');
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-phase', 'ready');
 
     // Type transcript using custom symptom & medicine aliases; verify live checklist preview matches them
     const transcriptBox = screen.getByLabelText('मुलाक़ात का विवरण लिखें');
@@ -1076,7 +1076,7 @@ describe('P1 + P2 Independent Adversarial QA', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.stopMic }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'चुनें' }));
-    fireEvent.click(screen.getByRole('button', { name: 'अनुमति दें' }));
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-phase', 'ready');
 
     // 3. Visit recording using custom aliases and clinical notes
     fireEvent.click(screen.getByRole('button', { name: 'बोलना शुरू करें' }));

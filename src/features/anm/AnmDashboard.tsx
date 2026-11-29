@@ -200,6 +200,7 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
     const memory = selectPatientMemory(selectedVisit.beneficiaryId, remoteVisits, selectedVisit.visitDate, {
       excludeVisitId: selectedVisit.id,
       beforeSavedAt: selectedVisit.savedAt,
+      beforeCreatedAt: selectedVisit.createdAt,
     });
     const prevRemote = memory.latest
       ? remoteVisits.find((item) => item.id === memory.latest?.visitId && item.status === 'saved')

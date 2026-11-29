@@ -216,6 +216,11 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
       <p className="mic-control-hint" aria-hidden={active ? undefined : 'true'}>
         {holding ? voiceCopy.holdHint : active ? ((status === 'listening' || reconnecting) ? voiceCopy.locked : '') : unavailable ? '' : voiceCopy.tapHint}
       </p>
+      {(status === 'listening' || reconnecting) && !holding && (
+        <button type="button" className="mic-control-alt-btn" disabled={disabled} onClick={() => voice.cancel()}>
+          {voiceCopy.cancel}
+        </button>
+      )}
 
       {(status === 'listening' || reconnecting || status === 'stopping') && recording && (
         <p className="mic-control-elapsed">{formatElapsed(recording.elapsedMs)}</p>
@@ -244,10 +249,14 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
 
       {/* The only live region: final status messages, never interim words. */}
       <p className="mic-control-status" role="status" aria-live="polite">
-        {failed ? failureMessage(recording?.error?.code) : statusText(recording, reconnecting)}
+        {failed
+          ? failureMessage(recording?.error?.code, recording?.provider)
+          : (ours && status === 'completed' && context.kind === 'confirmation' && state.failures > 0
+            ? voiceCopy.confirmationRetryHint
+            : statusText(recording, reconnecting))}
       </p>
 
-      {reason !== null && !active && (
+      {reason !== null && !active && (!failed || failureMessage(recording?.error?.code, recording?.provider) !== reason) && (
         <p id={reasonId} className="mic-control-reason">{reason}</p>
       )}
 

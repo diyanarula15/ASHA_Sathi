@@ -130,9 +130,14 @@ export function Settings({
             ? hi.consentAllowed
             : consent === 'declined' ? hi.consentDeclined : hi.consentUnknown}
         </p>
-        <PrimaryButton variant="secondary" disabled={consent !== 'granted'} onClick={onRevoke}>
-          {hi.revoke}
-        </PrimaryButton>
+        <div className="button-stack">
+          {consent !== 'granted' && onGrantConsent && (
+            <PrimaryButton onClick={onGrantConsent}>{hi.allow}</PrimaryButton>
+          )}
+          <PrimaryButton variant="secondary" disabled={consent !== 'granted'} onClick={onRevoke}>
+            {hi.revoke}
+          </PrimaryButton>
+        </div>
       </section>
 
       <section className="settings-section">

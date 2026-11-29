@@ -2,6 +2,7 @@ import { systemClock, type Clock } from '../../domain/clock';
 import { freezeClone, getRecordFingerprint, type FinalizationCandidate } from '../../domain/confirmation';
 import { isISODate, isUTCInstant } from '../../domain/date';
 import { REQUIRED_FIELD_ORDER, type OptionalField } from '../../domain/engineContracts';
+import { followUpTaskId } from '../../domain/followUpPlanner';
 import { evaluateFinalReview } from '../../domain/rules';
 import type { CorrectionField, CorrectionRequest, FollowUpCompletion, RevisionLink, Visit } from '../../domain/types';
 import { validateClinicalField } from '../../domain/validation';
@@ -12,8 +13,8 @@ import type {
 } from './contracts';
 import {
   EMPTY_VOCABULARY_STATE, getVerificationFingerprint, isCanonicalPersistedSnapshot,
-  isLegacyPersistedSnapshotV1, isPersistedSnapshot, MAX_VOCABULARY_ENTRIES_PER_SCOPE,
-  migrateLegacySnapshotToCanonical, sameEncounterIdentity, sameImmutableVisit,
+  isLegacyPersistedSnapshotV1, isPersistedSnapshot, isWorkingDraft, MAX_VOCABULARY_ENTRIES_PER_SCOPE,
+  migrateLegacySnapshotToCanonical, sameEncounterIdentity, sameImmutableVisit, sameSyncedVisit,
 } from './schema';
 
 export const STORAGE_KEY = 'asha-sathi:v1';
@@ -46,6 +47,15 @@ function seedSnapshot(clock: Clock): Required<PersistedSnapshot> {
     followUpCompletions: [],
     vocabulary: EMPTY_VOCABULARY_STATE,
   };
+}
+
+function canonicalValueKey(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalValueKey).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    return `{${Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalValueKey(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
 }
 
 function sameWorkingIdentity(left: Visit, right: Visit): boolean {
@@ -131,6 +141,18 @@ function onlySyncChanges(previous: PersistedSnapshot, next: PersistedSnapshot): 
       || prev.replacementRevision !== req.replacementRevision) return false;
     if (prev.deliveredToLocal && !req.deliveredToLocal) return false;
     if (prev.status !== req.status && !(prev.status === 'resubmitted_locally' && req.status === 'resolved_after_sync')) {
+      return false;
+    }
+  }
+  const prevRemoteById = new Map(previous.remoteVisits.map((visit) => [visit.id, visit]));
+  const nextSavedById = new Map(next.savedVisits.map((visit) => [visit.id, visit]));
+  if (next.remoteVisits.length < previous.remoteVisits.length) return false;
+  for (const copy of next.remoteVisits) {
+    const prevRemote = prevRemoteById.get(copy.id);
+    const nextSaved = nextSavedById.get(copy.id);
+    if (nextSaved?.syncStatus === 'synced') {
+      if (!sameSyncedVisit(copy, nextSaved)) return false;
+    } else if (!prevRemote || !sameSyncedVisit(copy, prevRemote)) {
       return false;
     }
   }
@@ -233,6 +255,18 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     }
   }
 
+  function checkStorageFresh(): PersistenceErrorCode | null {
+    try {
+      if (store().getItem(STORAGE_KEY) !== lastStoredRaw) {
+        recoveryError = 'STORAGE_CHANGED';
+        return 'STORAGE_CHANGED';
+      }
+      return null;
+    } catch {
+      return 'STORAGE_UNAVAILABLE';
+    }
+  }
+
   function commit(
     update: (current: Required<PersistedSnapshot>) => PersistedSnapshot,
     validateChange?: (previous: Required<PersistedSnapshot>, next: Required<PersistedSnapshot>) => boolean,
@@ -241,6 +275,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     if (expectedGeneration !== generation) return failure('STALE_GENERATION');
     if (!snapshot) return failure(recoveryError ?? 'STORAGE_UNAVAILABLE');
     if (writing) return failure('INVALID_SNAPSHOT');
+    const drift = checkStorageFresh();
+    if (drift) return failure(drift);
     const previous = snapshot;
     let result: PersistenceResult;
     writing = true;
@@ -256,12 +292,12 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
 
   function reset(): PersistenceResult {
     if (writing) return failure('INVALID_SNAPSHOT');
-    generation += 1;
     let result: PersistenceResult;
     writing = true;
     try { result = write(seedSnapshot(clock), undefined, true); }
     catch { return failure('INVALID_SNAPSHOT'); }
     finally { writing = false; }
+    generation += 1;
     if (result.ok) notify();
     return result;
   }
@@ -279,8 +315,13 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     transaction(update, expectedGeneration) { return commit(update, onlySyncChanges, expectedGeneration); },
     saveDraft(draft) {
       if (!draft?.visit || !snapshot) return failure(snapshot ? 'INVALID_SNAPSHOT' : (recoveryError ?? 'STORAGE_UNAVAILABLE'));
+      if (writing) return failure('INVALID_SNAPSHOT');
+      const drift = checkStorageFresh();
+      if (drift) return failure(drift);
       const current = snapshot.workingDraft;
       if (current && !sameWorkingIdentity(current.visit, draft.visit)) return failure('DRAFT_CONFLICT');
+      const beneficiary = snapshot.beneficiaries.find(({ id }) => id === draft.visit.beneficiaryId);
+      if (!beneficiary || beneficiary.ancStage !== draft.visit.ancStage) return failure('INVALID_SNAPSHOT');
       if (draft.correction) {
         const saved = snapshot.savedVisits.find(({ id }) => id === draft.visit.id);
         const openReq = snapshot.correctionRequests.find(
@@ -293,10 +334,38 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           || !openReq) {
           return failure('DRAFT_CONFLICT');
         }
-      } else if (snapshot.savedVisits.some(({ id }) => id === draft.visit.id)) {
-        return failure('DRAFT_CONFLICT');
+      } else {
+        if (draft.visit.revision !== 1 || snapshot.savedVisits.some(({ id }) => id === draft.visit.id)) {
+          return failure('DRAFT_CONFLICT');
+        }
       }
-      return commit((state) => ({ ...state, workingDraft: draft }));
+      if (draft.followUpTask) {
+        const source = snapshot.savedVisits.find((item) => item.id === draft.followUpTask!.sourceVisitId);
+        if (!source || source.id === draft.visit.id || source.beneficiaryId !== draft.visit.beneficiaryId) {
+          return failure('INVALID_SNAPSHOT');
+        }
+      }
+      const frozenDraft = freezeClone(draft);
+      if (!isWorkingDraft(frozenDraft)) return failure('INVALID_SNAPSHOT');
+      const nextSnapshot = Object.freeze({ ...snapshot, workingDraft: frozenDraft });
+      writing = true;
+      try {
+        if (store().getItem(STORAGE_KEY) !== lastStoredRaw) {
+          recoveryError = 'STORAGE_CHANGED';
+          return failure('STORAGE_CHANGED');
+        }
+        const raw = JSON.stringify(nextSnapshot);
+        store().setItem(STORAGE_KEY, raw);
+        lastStoredRaw = raw;
+      } catch {
+        return failure('STORAGE_WRITE_FAILED');
+      } finally {
+        writing = false;
+      }
+      snapshot = nextSnapshot;
+      recoveryError = null;
+      notify();
+      return SUCCESS;
     },
     discard(draftId) {
       return commit((state) => state.workingDraft?.visit.id === draftId ? { ...state, workingDraft: null } : state);
@@ -335,7 +404,11 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           (req) => req.visitId === visitId && req.status !== 'resolved_after_sync',
         );
         if (openCorrection) return { ok: false, code: 'CORRECTION_OPEN' };
-        if (local.verificationStatus === 'verified') return { ok: true, visit: local, duplicate: true };
+        if (local.verificationStatus === 'verified') {
+          const drift = checkStorageFresh();
+          if (drift) return failure(drift);
+          return { ok: true, visit: local, duplicate: true };
+        }
         const now = clock();
         if (!Number.isFinite(now.getTime()) || now.getTime() < Date.parse(local.syncedAt!)) {
           return { ok: false, code: 'INVALID_VERIFICATION_TIME' };
@@ -387,6 +460,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           if (existingOpen.id === requestId && existingOpen.targetRevision === expectedRevision
             && existingOpen.targetFingerprint === expectedFingerprint
             && existingOpen.reason === reason && sameFields) {
+            const drift = checkStorageFresh();
+            if (drift) return failure(drift);
             return { ok: true, request: existingOpen, duplicate: true };
           }
           return { ok: false, code: 'CORRECTION_ALREADY_OPEN' };
@@ -402,7 +477,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
         const createdAt = now.toISOString();
         if (!isUTCInstant(createdAt)) return { ok: false, code: 'INVALID_CORRECTION_TIME' };
 
-        const delivered = !snapshot.settings.simulatedOffline;
+        const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+        const delivered = !snapshot.settings.simulatedOffline && browserOnline;
         const request: CorrectionRequest = freezeClone({
           id: requestId.trim(),
           visitId,
@@ -425,7 +501,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     },
     deliverCorrectionRequests(): PersistenceResult {
       return commit((state) => {
-        if (state.settings.simulatedOffline) return state;
+        const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+        if (state.settings.simulatedOffline || !browserOnline) return state;
         const undelivered = state.correctionRequests.some((req) => !req.deliveredToLocal);
         if (!undelivered) return state;
         const now = clock().toISOString();
@@ -464,6 +541,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           if (getRecordFingerprint(sourceRecord(existingSaved)) !== getRecordFingerprint(current.visit)) {
             return { ok: false, code: 'RECORD_CONFLICT' };
           }
+          const drift = checkStorageFresh();
+          if (drift) return failure(drift);
           return { ok: true, receipt: storageReceipt(existingSaved, current.sessionId), duplicate: true };
         }
 
@@ -498,15 +577,19 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           if (!res || !res.explanation.trim() || !isUTCInstant(res.resolvedAt)) {
             return { ok: false, code: 'CORRECTION_RESOLUTION_REQUIRED' };
           }
-          if (reqField !== 'notes') {
+          if (reqField === 'notes') {
+            if (current.visit.notes !== existingSaved.notes && res.kind !== 'edited') {
+              return { ok: false, code: 'CORRECTION_RESOLUTION_REQUIRED' };
+            }
+          } else {
             const nextField = current.visit[reqField];
             const prevField = existingSaved[reqField];
-            const valueChanged = JSON.stringify(nextField.value) !== JSON.stringify(prevField.value);
+            const valueChanged = canonicalValueKey(nextField.value) !== canonicalValueKey(prevField.value);
             if (valueChanged && res.kind !== 'edited') {
               return { ok: false, code: 'CORRECTION_RESOLUTION_REQUIRED' };
             }
             if (REQUIRED_FIELD_ORDER.includes(reqField as typeof REQUIRED_FIELD_ORDER[number])) {
-              if (nextField.state !== 'confirmed' || nextField.value === null
+              if (res.kind === 'kept_unknown' || nextField.state !== 'confirmed' || nextField.value === null
                 || !validateClinicalField(reqField, nextField.value, current.visit.visitDate).valid) {
                 return { ok: false, code: 'INVALID_CANDIDATE' };
               }
@@ -553,7 +636,7 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
     },
     updateVocabulary(scopeId, entries, expectedVersion) {
       if (!snapshot) return failure(recoveryError ?? 'STORAGE_UNAVAILABLE');
-      if (typeof scopeId !== 'string' || !scopeId.trim() || entries.length > MAX_VOCABULARY_ENTRIES_PER_SCOPE) {
+      if (typeof scopeId !== 'string' || !scopeId.trim() || !Array.isArray(entries) || entries.length > MAX_VOCABULARY_ENTRIES_PER_SCOPE) {
         return failure('VOCABULARY_INVALID');
       }
       if (expectedVersion !== undefined && snapshot.vocabulary.version !== expectedVersion) {
@@ -587,6 +670,8 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
           if (getRecordFingerprint(sourceRecord(existing)) !== getRecordFingerprint(current.visit)) {
             return { ok: false, code: 'RECORD_CONFLICT' };
           }
+          const drift = checkStorageFresh();
+          if (drift) return failure(drift);
           return { ok: true, receipt: storageReceipt(existing, current.sessionId), duplicate: true };
         }
 
@@ -601,7 +686,10 @@ export function createLocalVisitRepository({ storage, clock = systemClock }: Loc
         let nextCompletion: FollowUpCompletion | null = null;
         if (draft.followUpTask) {
           const link = draft.followUpTask;
-          if (snapshot.followUpCompletions.some((item) => item.taskId === link.taskId)) {
+          if (link.taskId !== followUpTaskId(link.sourceVisitId)) {
+            return { ok: false, code: 'FOLLOW_UP_LINK_STALE' };
+          }
+          if (snapshot.followUpCompletions.some((item) => item.taskId === link.taskId || item.sourceVisitId === link.sourceVisitId)) {
             return { ok: false, code: 'FOLLOW_UP_ALREADY_COMPLETED' };
           }
           const sourceVisit = snapshot.savedVisits.find((item) => item.id === link.sourceVisitId);

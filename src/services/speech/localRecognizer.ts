@@ -91,6 +91,7 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
   }
   async function transcribe(s: Session) {
     if (active !== s || s.sent) return;
+    if (!s.options.isOnline()) { fail(s, 'offline'); return; }
     s.sent = true;
     s.timers.forEach(clearTimeout); s.timers.length = 0;
     stopTracks(s);
@@ -104,6 +105,7 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
     try {
       const text = await (deps.upload ?? upload)(audio, s.abort.signal, s.options.context);
       if (active !== s) return;
+      if (!s.options.isOnline()) { fail(s, 'offline'); return; }
       if (!text) { fail(s, 'no-speech'); return; }
       finish(s, { status: 'completed', finalText: text, error: null });
     } catch (error) {
@@ -117,12 +119,15 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
   }
   function stop(s: Session, reason: RecordingEndReason = 'stopped') {
     if (active !== s || s.snapshot.status === 'stopping') return;
+    if (!s.recorder || s.snapshot.status === 'connecting' || s.recorder.state === 'inactive') {
+      finish(s, { status: 'cancelled', endReason: 'cancelled', finalText: '', error: null });
+      return;
+    }
     s.timers.forEach(clearTimeout); s.timers.length = 0;
     clearInterval(s.meter);
     emit(s, { status: 'stopping', endReason: reason });
     if (active !== s) return;
-    if (!s.recorder) { finish(s, { status: 'cancelled', endReason: 'cancelled' }); return; }
-    try { s.recorder?.stop(); } catch { fail(s, 'audio-capture'); return; }
+    try { s.recorder.stop(); } catch { fail(s, 'audio-capture'); return; }
     s.timers.push(setTimeout(() => { if (!s.sent) fail(s, 'audio-capture'); }, 2000));
   }
   function monitor(s: Session) {
@@ -139,6 +144,7 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
       let noiseFloor: number | null = null;
       s.meter = setInterval(() => {
         if (active !== s || s.snapshot.status !== 'listening') return;
+        if (!s.options.isOnline()) { fail(s, 'offline'); return; }
         analyser.getFloatTimeDomainData(samples);
         let sumSq = 0;
         for (let i = 0; i < samples.length; i += 1) sumSq += samples[i]! * samples[i]!;
@@ -191,15 +197,20 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
       };
       recording.ondataavailable = (event) => {
         if (active !== s || !event.data.size) return;
+        if (!s.options.isOnline()) { fail(s, 'offline'); return; }
         s.bytes += event.data.size;
-        if (s.bytes > MAX_BYTES) { fail(s, 'audio-capture'); return; }
+        if (s.bytes > MAX_BYTES) { fail(s, 'audio-too-large'); return; }
         s.chunks.push(event.data);
       };
       recording.onerror = () => fail(s, 'audio-capture');
       recording.onstop = () => { if (active === s) void transcribe(s); };
       recording.start(1000);
       if (active !== s) return false;
-      s.tick = setInterval(() => { if (active === s) emit(s); }, 1000);
+      s.tick = setInterval(() => {
+        if (active !== s) return;
+        if (!s.options.isOnline()) { fail(s, 'offline'); return; }
+        emit(s);
+      }, 1000);
       return active === s;
     } catch { fail(s, 'audio-capture'); return false; }
   }

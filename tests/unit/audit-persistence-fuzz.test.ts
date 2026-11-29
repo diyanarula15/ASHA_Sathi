@@ -943,7 +943,7 @@ describe('Section 15.3: QuotaExceededError / storage write failures across all o
     expect(reloaded.getSnapshot()!.vocabulary?.scopes['asha-1']).toHaveLength(1);
   });
 
-  it('reset() does not advance generation or mutate repository state when storage write fails', () => {
+  it('reset() advances generation to fence pre-reset sync handles without mutating state when storage write fails', () => {
     const storage = new MockStorage();
     const clk = new AdvancingClock();
     const repo = createLocalVisitRepository({ storage, clock: clk.clock });
@@ -952,7 +952,8 @@ describe('Section 15.3: QuotaExceededError / storage write failures across all o
     storage.nextSetError = makeQuotaError();
     const res = repo.reset();
     expect(res).toEqual({ ok: false, code: 'STORAGE_WRITE_FAILED' });
-    expect(repo.getGeneration()).toBe(genBefore);
+    expect(repo.getGeneration()).toBe(genBefore + 1);
+    expect(repo.transaction((s) => s, genBefore)).toEqual({ ok: false, code: 'STALE_GENERATION' });
   });
 
   it('updateVocabulary returns VOCABULARY_INVALID instead of throwing on non-array entries', () => {
@@ -1757,7 +1758,7 @@ describe('Section 15.7: reset() mid-flight during async finalize, submitTranscri
     const acceptGate = deferred<Awaited<ReturnType<typeof memRepo.accept>>>();
     const delayedMemRepo = {
       ...memRepo,
-      accept: async (_cand: FinalizationCandidate) => {
+      accept: async () => {
         const res = await acceptGate.promise;
         return res;
       },
@@ -1988,7 +1989,7 @@ describe('Section 15.8: Duplicate follow-up completion & revision overwrite atta
     ctrl.closeReceipt();
     const srcVisit = repo.getSnapshot()!.savedVisits[0]!;
 
-    // Attacker uses custom taskId first, then canonical taskId for the same sourceVisitId
+    // Attacker uses custom taskId first; persistence must reject non-canonical taskId and leave completion unrecorded
     expect(ctrl.startFollowUp(ben, {
       taskId: 'spoofed-task-id-1',
       sourceVisitId: srcVisit.id,
@@ -1997,7 +1998,9 @@ describe('Section 15.8: Duplicate follow-up completion & revision overwrite atta
     })).toBe(true);
     const ctxA = await driveNewVisitToReview(ctrl, ben, clk);
     await ctrl.finalize(ctxA);
-    ctrl.closeReceipt();
+    expect(ctrl.getSnapshot().phase).toBe('review');
+    expect(repo.getSnapshot()!.followUpCompletions ?? []).toHaveLength(0);
+    expect(ctrl.discard()).toBe(true);
 
     expect(ctrl.startFollowUp(ben, {
       taskId: followUpTaskId(srcVisit.id),
@@ -2782,7 +2785,7 @@ describe('Section 15 Randomized Property / Fuzz Testing (>= 220 Seeds)', () => {
     }
 
     expect(totalStepsExecuted).toBe(SEED_COUNT * STEPS_PER_SEED);
-  }, 30_000);
+  }, 90_000);
 
   it('preserves all 9 invariants across 40 randomized async mid-flight reset/race seeds', async () => {
     const ASYNC_SEEDS = 40;

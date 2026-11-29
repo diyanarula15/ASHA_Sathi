@@ -22,6 +22,9 @@ const englishSmall = 'zero one two three four five six seven eight nine ten elev
 const englishTens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 englishSmall.forEach((word, value) => register(word, value));
 englishTens.forEach((word, value) => { if (word) register(word, value * 10); });
+for (const [word, value] of [['थ्री', 3], ['फोर', 4], ['फाइव', 5], ['सिक्स', 6], ['सेवन', 7], ['एट', 8], ['नाइन', 9], ['टेन', 10]] as const) {
+  register(word, value);
+}
 
 function englishNumber(tokens: readonly string[], allowBareHundred = false): number | null {
   const words = tokens.filter((token, index) => token !== '-' || !tokens[index - 1]?.match(/^[a-z]+$/) || !tokens[index + 1]?.match(/^[a-z]+$/));

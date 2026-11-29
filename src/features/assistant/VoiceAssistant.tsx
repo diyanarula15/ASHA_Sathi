@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { parseAssistantCommand, resolveBeneficiaryQuery, type AssistantIntent } from '../../domain/assistant';
 import { freezeClone } from '../../domain/confirmation';
@@ -112,8 +113,10 @@ export function VoiceAssistant(props: Props) {
   const [heardText, setHeardText] = useState('');
   const [speaking, setSpeaking] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const speakIdRef = useRef(0);
-  const guardRef = useRef({ reqId: 0, open, route: currentRoute, generation: sessionGeneration, active: false });
+  const guardRef = useRef({ reqId: 0, open: false, route: currentRoute, generation: sessionGeneration, active: false });
 
   const isFresh = useCallback((reqId: number, route: string, generation: number) => {
     const g = guardRef.current;
@@ -141,19 +144,47 @@ export function VoiceAssistant(props: Props) {
 
   useEffect(() => {
     const prev = guardRef.current;
-    const closed = prev.open && !open;
+    const wasOpen = prev.open;
+    const closed = wasOpen && !open;
     const invalidated = prev.route !== currentRoute || prev.generation !== sessionGeneration;
     guardRef.current.open = open;
     guardRef.current.route = currentRoute;
     guardRef.current.generation = sessionGeneration;
-    if (closed || (invalidated && (prev.open || prev.active))) invalidate(false);
-    if (open && !prev.open) titleRef.current?.focus();
+    if (open && !wasOpen) {
+      triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      titleRef.current?.focus();
+    }
+    if (closed || (invalidated && (wasOpen || prev.active))) invalidate(false);
+    if (closed && triggerRef.current?.isConnected) {
+      triggerRef.current.focus();
+      triggerRef.current = null;
+    }
   }, [open, currentRoute, sessionGeneration, invalidate]);
 
   useEffect(() => {
     if (!open) return;
+    const focusables = () => {
+      const root = dialogRef.current;
+      if (!root) return [];
+      return [...root.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )].filter((el) => el.offsetParent !== null || el === document.activeElement);
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); invalidate(true); }
+      if (event.key === 'Escape') { event.preventDefault(); invalidate(true); return; }
+      if (event.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -590,9 +621,9 @@ export function VoiceAssistant(props: Props) {
     runCommand(nextText);
   };
 
-  return (
+  const dialog = (
     <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) invalidate(true); }}>
-      <div className="draft-dialog assistant-sheet" role="dialog" aria-modal="true" aria-labelledby="assistant-title">
+      <div ref={dialogRef} className="draft-dialog assistant-sheet" role="dialog" aria-modal="true" aria-labelledby="assistant-title">
         <div className="assistant-header">
           <div>
             <h2 id="assistant-title" ref={titleRef} tabIndex={-1}>{p0Copy.assistant.title}</h2>
@@ -768,11 +799,18 @@ export function VoiceAssistant(props: Props) {
           <div className="assistant-examples">
             <p>{p0Copy.assistant.examplesHeading}</p>
             <ul>
-              {p0Copy.assistant.examples.map((example) => <li key={example}>{example}</li>)}
+              {p0Copy.assistant.examples.map((example) => (
+                <li key={example}>
+                  <button type="button" className="capture-chip" onClick={() => runCommand(example)}>
+                    {example}
+                  </button>
+                </li>
+              ))}
             </ul>
           </div>
         )}
       </div>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
 }

@@ -17,6 +17,7 @@ type Current = {
   visit: VisitSessionContext;
   settled: boolean;
   permissionPending?: boolean;
+  stoppedWhileConnecting?: boolean;
   hints: readonly string[];
   vocabulary?: VocabularySnapshot;
 };
@@ -409,6 +410,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       routeFinal(done, finalText);
       return;
     }
+    if (snapshot.status === 'completed' && done.stoppedWhileConnecting) return;
     countFailure(done);
   }
 
@@ -416,6 +418,9 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     return (snapshot: RecordingSnapshot) => {
       // Cancelled, superseded or already settled recordings never reach the controller.
       if (!current || current.id !== id || current.settled) return;
+      if (snapshot.status === 'listening' || snapshot.finalText.trim() || snapshot.interimText.trim()) {
+        current.stoppedWhileConnecting = false;
+      }
       recording = snapshot;
       if (!ENDED_STATUSES.has(snapshot.status)) {
         notify();
@@ -505,7 +510,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     const recOptions = {
       recordingId: createId(),
       isOnline,
-      context: 'visit_summary',
+      context: 'assistant',
       ...(hints.length > 0 ? { hints } : {}),
     };
     const hasPermissionApi = deps.requestMicrophone !== undefined
@@ -522,10 +527,19 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       soundDetected: null, elapsedMs: 0, runCount: 0, endReason: null, error: null,
     });
     const attempt = ++permissionSequence;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
     let pendingRequest: Promise<Awaited<ReturnType<typeof requestMicrophone>>>;
     try { pendingRequest = requestMicrophone(); } catch (error) { pendingRequest = Promise.reject(error); }
-    void pendingRequest.then((stream) => {
-      if (assistant !== session || session.settled || attempt !== permissionSequence || !options.consentGranted || !isOnline()) {
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        reject(Object.assign(new Error('microphone permission timed out'), { name: 'PermissionTimeoutError' }));
+      }, 15_000);
+    });
+    void Promise.race([pendingRequest, timeout]).then((stream) => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (assistant !== session || session.settled || attempt !== permissionSequence || timedOut || !options.consentGranted || !isOnline()) {
         stopStream(stream);
         return;
       }
@@ -535,11 +549,17 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
         : (stopStream(stream), recognizer.start(recOptions, handleSnapshot));
       if (!started && assistant === session) assistant = null;
     }, (error) => {
+      if (timeoutId !== null) clearTimeout(timeoutId);
       if (assistant !== session || session.settled || attempt !== permissionSequence) return;
       session.permissionPending = false;
       const failed = permissionFailure(error);
       handleSnapshot(failed);
     });
+    void pendingRequest.then((stream) => {
+      if (stream && (timedOut || attempt !== permissionSequence || assistant !== session || session.settled || !options.consentGranted || !isOnline())) {
+        stopStream(stream);
+      }
+    }, () => undefined);
     return true;
   }
 
@@ -556,7 +576,12 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
   }
 
   controller.subscribe(() => {
-    if (current?.permissionPending && !pendingStillValid(current)) invalidatePermission();
+    if (!current || current.settled) return;
+    if (current.permissionPending) {
+      if (!pendingStillValid(current)) invalidatePermission();
+      return;
+    }
+    if (controller.getSnapshot().consent !== 'granted') cancelRecording();
   });
 
   function start(context: ListeningContext): boolean {
@@ -649,7 +674,12 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     start,
     stop() {
       if (current?.permissionPending) invalidatePermission();
-      else recognizer.stop();
+      else {
+        if (current && recording?.status === 'connecting' && !recording.finalText && !recording.interimText) {
+          current.stoppedWhileConnecting = true;
+        }
+        recognizer.stop();
+      }
     },
     cancel,
     startAssistant,

@@ -81,8 +81,10 @@ export function PatientMemoryCard({
       <div className="capture-field-heading">
         <h2 id={headingId}>{heading}</h2>
         <StatusLabel tone="neutral">
-          <time dateTime={latest.visitDate}>{formatDate(latest.visitDate)}</time> · ANC-{latest.ancStage}
-          {(latest.revision ?? 1) > 1 && <> · {`r${latest.revision}`}</>}
+          <span className="patient-memory-badge">
+            <time dateTime={latest.visitDate}>{formatDate(latest.visitDate)}</time> · ANC-{latest.ancStage}
+            {(latest.revision ?? 1) > 1 && <> · {`r${latest.revision}`}</>}
+          </span>
         </StatusLabel>
       </div>
       <p className="small">{p0Copy.memory.confirmedBp}: {bpText} · {p0Copy.memory.months}: {monthsText}</p>

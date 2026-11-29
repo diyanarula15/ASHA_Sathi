@@ -6,7 +6,7 @@
 .confirmation-speech-note { color: var(--color-muted); font-size: 14px; }
 .confirmation-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .confirmation-actions .button { padding-inline: 10px; }
-.correction-screen input { display: block; min-width: 0; width: 100%; min-height: 56px; padding: 12px; border: 0; box-shadow: inset 0 0 0 1px var(--color-border); border-radius: 16px; color: var(--color-ink); background: var(--color-surface); font: inherit; }
+.correction-screen input { display: block; min-width: 0; width: 100%; min-height: 56px; padding: 12px; border: 0; box-shadow: inset 0 0 0 1px var(--color-control-border); border-radius: 16px; color: var(--color-ink); background: var(--color-surface); font: inherit; }
 .correction-screen input:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--color-accent); }
 .correction-screen input::placeholder { color: var(--color-muted); }
 .typed-correction, .date-correction, .numeric-keypad { display: grid; gap: 12px; min-width: 0; }

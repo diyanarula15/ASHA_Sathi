@@ -280,6 +280,7 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
                     if (isRequiredField(field)) {
                       controller.editField(field, context);
                     } else {
+                      if (quickAssistRef.current) quickAssistRef.current.open = true;
                       quickAssistRef.current?.scrollIntoView?.({ block: 'nearest' });
                       transcriptRef.current?.focus();
                     }

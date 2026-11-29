@@ -103,6 +103,11 @@ export function VocabularyManager({
   const categorySelectId = useId();
   const targetSelectId = useId();
   const aliasInputRef = useRef<HTMLInputElement>(null);
+  const mutatingRef = useRef(false);
+  const lastMutatedVersionRef = useRef<number | null>(null);
+  useEffect(() => {
+    lastMutatedVersionRef.current = null;
+  }, [vocabulary.version]);
 
   const voiceState = useSyncExternalStore(
     voice?.subscribe ?? subscribeNoop,
@@ -170,9 +175,13 @@ export function VocabularyManager({
 
   const saveEntries = useCallback(
     (nextEntries: readonly VocabularyEntry[], expectedVersion: number): PersistenceResult => {
-      if (onSaveEntries) return onSaveEntries(nextEntries, expectedVersion);
-      if (repository) return repository.updateVocabulary(vocabulary.scopeId, nextEntries, expectedVersion);
-      return { ok: false, code: 'STORAGE_UNAVAILABLE' };
+      const result = onSaveEntries
+        ? onSaveEntries(nextEntries, expectedVersion)
+        : repository
+          ? repository.updateVocabulary(vocabulary.scopeId, nextEntries, expectedVersion)
+          : ({ ok: false, code: 'STORAGE_UNAVAILABLE' } as const);
+      if (result.ok) lastMutatedVersionRef.current = expectedVersion;
+      return result;
     },
     [onSaveEntries, repository, vocabulary.scopeId],
   );
@@ -302,32 +311,114 @@ export function VocabularyManager({
   };
 
   const handleSave = () => {
-    setTouched(true);
-    if (!validation.ok) {
-      setReviewing(false);
-      return;
-    }
-
-    const trimmedAlias = alias.trim();
-    const now = new Date().toISOString();
-
-    if (formMode === 'add' && validation.duplicate && validation.existingEntry) {
-      const existing = validation.existingEntry;
-      if (existing.enabled && existing.alias === trimmedAlias) {
-        closeForm();
-        setStorageError(null);
-        setStatusMessage(copy.alreadySavedNotice);
+    if (mutatingRef.current || (!onSaveEntries && lastMutatedVersionRef.current === vocabulary.version)) return;
+    mutatingRef.current = true;
+    try {
+      setTouched(true);
+      if (!validation.ok) {
+        setReviewing(false);
         return;
       }
+
+      const trimmedAlias = alias.trim();
+      const now = new Date().toISOString();
+
+      if (formMode === 'add' && validation.duplicate && validation.existingEntry) {
+        const existing = validation.existingEntry;
+        if (existing.enabled && existing.alias === trimmedAlias) {
+          closeForm();
+          setStorageError(null);
+          setStatusMessage(copy.alreadySavedNotice);
+          return;
+        }
+        const nextEntries = vocabulary.entries.map((item) => (
+          item.id === existing.id
+            ? {
+              ...item,
+              alias: trimmedAlias,
+              normalizedAlias: validation.normalizedAlias,
+              enabled: true,
+              updatedAt: safeUpdatedAt(item.createdAt),
+            }
+            : item
+        ));
+        const result = saveEntries(nextEntries, vocabulary.version);
+        if (!result.ok) {
+          setStorageError(vocabularyStorageErrorMessage(result.code));
+          return;
+        }
+        closeForm();
+        setStorageError(null);
+        setStatusMessage(copy.savedNotice);
+        return;
+      }
+
+      let nextEntries: readonly VocabularyEntry[];
+      if (formMode === 'edit' && editingEntryId) {
+        if (validation.duplicate && validation.existingEntry && validation.existingEntry.id !== editingEntryId) {
+          const targetId = validation.existingEntry.id;
+          nextEntries = vocabulary.entries
+            .filter((item) => item.id !== editingEntryId)
+            .map((item) => (
+              item.id === targetId
+                ? {
+                  ...item,
+                  alias: trimmedAlias,
+                  normalizedAlias: validation.normalizedAlias,
+                  enabled: true,
+                  updatedAt: safeUpdatedAt(item.createdAt),
+                }
+                : item
+            ));
+        } else {
+          nextEntries = vocabulary.entries.map((item) => (
+            item.id === editingEntryId
+              ? {
+                ...item,
+                alias: trimmedAlias,
+                normalizedAlias: validation.normalizedAlias,
+                target: selectedTarget,
+                updatedAt: safeUpdatedAt(item.createdAt),
+              }
+              : item
+          ));
+        }
+      } else {
+        const created: VocabularyEntry = {
+          id: generateEntryId(),
+          alias: trimmedAlias,
+          normalizedAlias: validation.normalizedAlias,
+          target: selectedTarget,
+          enabled: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        nextEntries = [...vocabulary.entries, created];
+      }
+
+      const result = saveEntries(nextEntries, vocabulary.version);
+      if (!result.ok) {
+        setStorageError(vocabularyStorageErrorMessage(result.code));
+        return;
+      }
+      const wasEdit = formMode === 'edit';
+      closeForm();
+      setStorageError(null);
+      setStatusMessage(wasEdit ? copy.updatedNotice : copy.savedNotice);
+    } finally {
+      mutatingRef.current = false;
+    }
+  };
+
+  const handleToggle = (entry: VocabularyEntry) => {
+    if (mutatingRef.current || (!onSaveEntries && lastMutatedVersionRef.current === vocabulary.version)) return;
+    mutatingRef.current = true;
+    try {
+      setStorageError(null);
+      setStatusMessage(null);
       const nextEntries = vocabulary.entries.map((item) => (
-        item.id === existing.id
-          ? {
-            ...item,
-            alias: trimmedAlias,
-            normalizedAlias: validation.normalizedAlias,
-            enabled: true,
-            updatedAt: safeUpdatedAt(item.createdAt),
-          }
+        item.id === entry.id
+          ? { ...item, enabled: !item.enabled, updatedAt: safeUpdatedAt(item.createdAt) }
           : item
       ));
       const result = saveEntries(nextEntries, vocabulary.version);
@@ -335,93 +426,29 @@ export function VocabularyManager({
         setStorageError(vocabularyStorageErrorMessage(result.code));
         return;
       }
-      closeForm();
-      setStorageError(null);
-      setStatusMessage(copy.savedNotice);
-      return;
+      setStatusMessage(entry.enabled ? copy.toggledOffNotice : copy.toggledOnNotice);
+    } finally {
+      mutatingRef.current = false;
     }
-
-    let nextEntries: readonly VocabularyEntry[];
-    if (formMode === 'edit' && editingEntryId) {
-      if (validation.duplicate && validation.existingEntry && validation.existingEntry.id !== editingEntryId) {
-        const targetId = validation.existingEntry.id;
-        nextEntries = vocabulary.entries
-          .filter((item) => item.id !== editingEntryId)
-          .map((item) => (
-            item.id === targetId
-              ? {
-                ...item,
-                alias: trimmedAlias,
-                normalizedAlias: validation.normalizedAlias,
-                enabled: true,
-                updatedAt: safeUpdatedAt(item.createdAt),
-              }
-              : item
-          ));
-      } else {
-        nextEntries = vocabulary.entries.map((item) => (
-          item.id === editingEntryId
-            ? {
-              ...item,
-              alias: trimmedAlias,
-              normalizedAlias: validation.normalizedAlias,
-              target: selectedTarget,
-              updatedAt: safeUpdatedAt(item.createdAt),
-            }
-            : item
-        ));
-      }
-    } else {
-      const created: VocabularyEntry = {
-        id: generateEntryId(),
-        alias: trimmedAlias,
-        normalizedAlias: validation.normalizedAlias,
-        target: selectedTarget,
-        enabled: true,
-        createdAt: now,
-        updatedAt: now,
-      };
-      nextEntries = [...vocabulary.entries, created];
-    }
-
-    const result = saveEntries(nextEntries, vocabulary.version);
-    if (!result.ok) {
-      setStorageError(vocabularyStorageErrorMessage(result.code));
-      return;
-    }
-    const wasEdit = formMode === 'edit';
-    closeForm();
-    setStorageError(null);
-    setStatusMessage(wasEdit ? copy.updatedNotice : copy.savedNotice);
-  };
-
-  const handleToggle = (entry: VocabularyEntry) => {
-    setStorageError(null);
-    setStatusMessage(null);
-    const nextEntries = vocabulary.entries.map((item) => (
-      item.id === entry.id
-        ? { ...item, enabled: !item.enabled, updatedAt: safeUpdatedAt(item.createdAt) }
-        : item
-    ));
-    const result = saveEntries(nextEntries, vocabulary.version);
-    if (!result.ok) {
-      setStorageError(vocabularyStorageErrorMessage(result.code));
-      return;
-    }
-    setStatusMessage(entry.enabled ? copy.toggledOffNotice : copy.toggledOnNotice);
   };
 
   const handleDelete = (entry: VocabularyEntry) => {
-    setStorageError(null);
-    setStatusMessage(null);
-    const nextEntries = vocabulary.entries.filter((item) => item.id !== entry.id);
-    const result = saveEntries(nextEntries, vocabulary.version);
-    if (!result.ok) {
-      setStorageError(vocabularyStorageErrorMessage(result.code));
-      return;
+    if (mutatingRef.current || (!onSaveEntries && lastMutatedVersionRef.current === vocabulary.version)) return;
+    mutatingRef.current = true;
+    try {
+      setStorageError(null);
+      setStatusMessage(null);
+      const nextEntries = vocabulary.entries.filter((item) => item.id !== entry.id);
+      const result = saveEntries(nextEntries, vocabulary.version);
+      if (!result.ok) {
+        setStorageError(vocabularyStorageErrorMessage(result.code));
+        return;
+      }
+      if (editingEntryId === entry.id) closeForm();
+      setStatusMessage(copy.deletedNotice);
+    } finally {
+      mutatingRef.current = false;
     }
-    if (editingEntryId === entry.id) closeForm();
-    setStatusMessage(copy.deletedNotice);
   };
 
   const showValidationError = !validation.ok && (alias.trim().length > 0 || touched);

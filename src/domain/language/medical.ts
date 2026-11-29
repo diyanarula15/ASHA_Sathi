@@ -11,6 +11,7 @@ const abbreviations = [
 
 const HINDI_MULTIPLIERS = new Set(['एक', 'दो', 'तीन', 'चार', 'पांच', 'छह', 'छः', 'छै', 'छे', 'सात', 'आठ', 'नौ']);
 const FUSED_HUNDRED_PATTERN = /^(एक|दो|तीन|चार|पांच|छह|छः|छै|छे|सात|आठ|नौ)(?:सौ|सो)$/;
+const DIGIT_TOKEN = /^[0-9]+$/;
 
 /** Matching representation with every token still mapped to ORIGINAL UTF-16 offsets. */
 export function normalizeMedicalTranscript(original: string): NormalizedText {
@@ -19,16 +20,31 @@ export function normalizeMedicalTranscript(original: string): NormalizedText {
   for (let index = 0; index < normalized.tokens.length;) {
     let match: NormalizedToken | null = null;
     let next = index + 1;
+    const prevText = tokens[tokens.length - 1]?.text ?? '';
     for (const abbreviation of abbreviations) {
       let cursor = index;
       let matches = true;
+      let trailingDotEnd = -1;
       for (let part = 0; part < abbreviation.parts.length; part += 1) {
         if (normalized.tokens[cursor]?.text !== abbreviation.parts[part]) { matches = false; break; }
+        const partEnd = normalized.tokens[cursor]!.end;
         cursor += 1;
-        if (abbreviation.parts.length > 1 && normalized.tokens[cursor]?.text === '.') cursor += 1;
+        if (abbreviation.parts.length > 1 && normalized.tokens[cursor]?.text === '.') {
+          if (part < abbreviation.parts.length - 1) {
+            cursor += 1;
+          } else if (!(DIGIT_TOKEN.test(prevText) && normalized.tokens[cursor + 1])) {
+            // Keep abbreviation-final period when acting as an inline label ("B.P. 130/90", "I.F.A. दे दी"),
+            // but preserve trailing "." as sentence break when preceded by a numeric reading ("130/90 B.P. 7 mahine").
+            trailingDotEnd = normalized.tokens[cursor]!.end;
+            cursor += 1;
+          } else {
+            trailingDotEnd = partEnd;
+          }
+        }
       }
       if (matches) {
-        match = { text: abbreviation.text, start: normalized.tokens[index]!.start, end: normalized.tokens[cursor - 1]!.end };
+        const endOffset = trailingDotEnd >= 0 ? trailingDotEnd : normalized.tokens[cursor - 1]!.end;
+        match = { text: abbreviation.text, start: normalized.tokens[index]!.start, end: endOffset };
         next = cursor;
         break;
       }

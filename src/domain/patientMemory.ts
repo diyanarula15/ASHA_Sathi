@@ -66,6 +66,7 @@ export type VisitComparison = Readonly<{
 export type PatientMemorySelectOptions = Readonly<{
   excludeVisitId?: string;
   beforeSavedAt?: string | null;
+  beforeCreatedAt?: string | null;
 }>;
 
 const SYMPTOM_HI: Readonly<Record<string, string>> = {
@@ -191,8 +192,13 @@ export function selectPatientMemory(
     if (options.excludeVisitId && visit.id === options.excludeVisitId) continue;
     if (!isValidSavedVisit(visit)) continue;
     if (visit.visitDate > referenceDate) continue;
-    if (options.beforeSavedAt && isUTCInstant(options.beforeSavedAt) && visit.visitDate === referenceDate) {
-      if (Date.parse(visit.savedAt!) >= Date.parse(options.beforeSavedAt)) continue;
+    if (visit.visitDate === referenceDate) {
+      if (options.beforeCreatedAt && isUTCInstant(options.beforeCreatedAt)) {
+        if (Date.parse(visit.createdAt) >= Date.parse(options.beforeCreatedAt)) continue;
+      } else if (options.beforeSavedAt && isUTCInstant(options.beforeSavedAt)) {
+        const cmpInstant = visit.revision > 1 ? visit.createdAt : visit.savedAt!;
+        if (Date.parse(cmpInstant) >= Date.parse(options.beforeSavedAt)) continue;
+      }
     }
     const group = groups.get(visit.id) ?? [];
     group.push(visit);
@@ -233,6 +239,7 @@ export function selectPatientMemory(
 
   const ordered = canonical.sort((left, right) =>
     left.visitDate.localeCompare(right.visitDate)
+    || (Date.parse(left.createdAt) - Date.parse(right.createdAt))
     || (Date.parse(left.savedAt!) - Date.parse(right.savedAt!))
     || left.id.localeCompare(right.id),
   );

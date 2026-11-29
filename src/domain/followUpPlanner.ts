@@ -102,7 +102,10 @@ export function selectFollowUpTasks(
   const byId = new Map(canonical.map((visit) => [visit.id, visit]));
   const completionsBySource = new Map<string, FollowUpCompletion>();
   for (const item of completions) {
+    const completedBy = item.completedByVisitId ? byId.get(item.completedByVisitId) : undefined;
+    const sourceVisit = item.sourceVisitId ? byId.get(item.sourceVisitId) : undefined;
     if (item.sourceVisitId && item.completedByVisitId && item.sourceVisitId !== item.completedByVisitId
+      && completedBy && sourceVisit && completedBy.beneficiaryId === sourceVisit.beneficiaryId
       && isISODate(item.dueDateAtCompletion) && isUTCInstant(item.completedAt)) {
       completionsBySource.set(item.sourceVisitId, item);
     }

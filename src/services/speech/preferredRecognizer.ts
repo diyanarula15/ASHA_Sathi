@@ -4,7 +4,7 @@ import { createLocalRecognizer } from './localRecognizer';
 import { getLocalSpeechStatus, localCaptureSupported } from './localStatus';
 
 const SAFE_LOCAL_CONTEXTS: ReadonlySet<string> = new Set([
-  'visit_summary', 'confirmation', 'bp', 'monthsPregnant', 'followUpDate', 'symptoms', 'medicinesGiven',
+  'visit_summary', 'confirmation', 'assistant', 'bp', 'monthsPregnant', 'followUpDate', 'symptoms', 'medicinesGiven',
 ]);
 
 /** Select once per user-initiated recording. Never reopen the mic to retry a failed upload. */

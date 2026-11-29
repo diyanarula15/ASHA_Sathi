@@ -77,7 +77,7 @@ export function OptionalReview({ snapshot, controller, voice }: OptionalReviewPr
                 <p className="small muted">{reviewCopy.missingMedicineQuestion}</p>
               )}
               {snapshot.editingField === field && (
-                <OptionalCorrection field={field} origin={origin} busy={busy} context={context} controller={controller} voice={voice} />
+                <OptionalCorrection field={field} origin={origin} busy={busy} error={snapshot.error} context={context} controller={controller} voice={voice} />
               )}
             </FieldCard>
           );
@@ -179,10 +179,11 @@ function ClarificationCard({ item, context, controller, fieldVersion, unresolved
   );
 }
 
-function OptionalCorrection({ field, origin, busy, context, controller, voice }: {
+function OptionalCorrection({ field, origin, busy, error, context, controller, voice }: {
   field: OptionalField;
   origin: TargetedParseOrigin | null;
   busy: boolean;
+  error: VisitWorkflowSnapshot['error'];
   context: VisitSessionContext;
   controller: VisitController;
   voice?: VoiceCapture;
@@ -224,6 +225,9 @@ function OptionalCorrection({ field, origin, busy, context, controller, voice }:
           );
         })}
       </div>
+      {(error === 'INVALID_CORRECTION' || error === 'PARSE_FAILED') && (
+        <p className="capture-error" role="alert"><Icon name="alert" />{confirmationHi.correctionFailed}</p>
+      )}
       <form className="typed-correction review-correction" onSubmit={submit} noValidate>
         <label htmlFor={inputId}>{confirmationHi.correctionText}</label>
         <input id={inputId} type="text" value={text} disabled={busy || !origin} onChange={(event) => setText(event.target.value)} />

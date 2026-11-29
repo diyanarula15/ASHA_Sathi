@@ -3,7 +3,15 @@ import { captureCopy } from '../i18n/capture';
 import { Icon } from './Icon';
 import { PrimaryButton } from './PrimaryButton';
 
-export function ConsentSheet({ onAllow, onDecline }: { onAllow: () => void; onDecline: () => void }) {
+export function ConsentSheet({
+  onAllow,
+  onDecline,
+  liveSpeechAvailable = true,
+}: {
+  onAllow: () => void;
+  onDecline: () => void;
+  liveSpeechAvailable?: boolean;
+}) {
   return (
     <section className="consent-sheet">
       <div className="feature-icon"><Icon name="mic" size={32} /></div>
@@ -13,7 +21,7 @@ export function ConsentSheet({ onAllow, onDecline }: { onAllow: () => void; onDe
         {hi.consentDisclosure.map((line) => <p key={line}>{line}</p>)}
       </div>
       <p className="muted">{hi.consentHelp}</p>
-      <p className="foundation-note">{captureCopy.consentAvailableInputs}</p>
+      {!liveSpeechAvailable && <p className="foundation-note">{captureCopy.consentAvailableInputs}</p>}
       <div className="button-stack">
         <PrimaryButton onClick={onAllow}>{hi.allow}</PrimaryButton>
         <PrimaryButton variant="secondary" onClick={onDecline}>{hi.typeInstead}</PrimaryButton>

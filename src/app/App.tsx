@@ -115,7 +115,9 @@ export default function App({
   const [detailId, setDetailId] = useState<string | null>(null);
   const [historyMonth, setHistoryMonth] = useState<string | undefined>(undefined);
   const today = dateInTimeZone(clock());
-  const [claimMonth, setClaimMonth] = useState(() => today.slice(0, 7));
+  const currentMonth = today.slice(0, 7);
+  const [selectedClaimMonth, setSelectedClaimMonth] = useState<string | null>(null);
+  const claimMonth = selectedClaimMonth ?? currentMonth;
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantConsent, setAssistantConsent] = useState(false);
   const [speakingBriefing, setSpeakingBriefing] = useState(false);
@@ -271,7 +273,7 @@ export default function App({
       setSettingsWriteFailed(false);
       setDetailId(null);
       setHistoryMonth(undefined);
-      setClaimMonth(dateInTimeZone(clock()).slice(0, 7));
+      setSelectedClaimMonth(null);
     } else if (!controller.discard()) return;
     closeDialog();
     setPage('today');
@@ -331,7 +333,11 @@ export default function App({
     if (canRequestReview && controller.continue(workflow.context)) setPage('visit');
   };
   const grantAssistantConsent = () => {
-    if (workflow.phase === 'consent_required' && workflow.context) controller.consent('granted', workflow.context);
+    if (controller.grantConsent) {
+      controller.grantConsent();
+    } else if (workflow.phase === 'consent_required' && workflow.context) {
+      controller.consent('granted', workflow.context);
+    }
     setAssistantConsent(true);
   };
   const speakBriefing = (text: string) => {
@@ -353,6 +359,7 @@ export default function App({
     switch (workflow.phase) {
       case 'consent_required':
         return <ConsentSheet
+          liveSpeechAvailable={!simulatedOffline && (capabilities.recognition === 'local' || (online && capabilities.recognitionSupported))}
           onAllow={() => { if (workflow.context) controller.consent('granted', workflow.context); }}
           onDecline={() => { setAssistantConsent(false); if (workflow.context) controller.consent('declined', workflow.context); }}
         />;
@@ -383,7 +390,7 @@ export default function App({
 
   const workflowWriteError = workflow.persistenceError && persistenceErrorText(workflow.persistenceError);
   return <>
-    <div className={`app-shell${inVisit || page === 'anm' || needsRecovery ? ' without-nav' : ''}`} inert={dialogOpen}>
+    <div className={`app-shell${inVisit || page === 'anm' || needsRecovery ? ' without-nav' : ''}`} inert={dialogOpen || modalOpen}>
       <header className="app-header">
         <div className="brand-row">
           <div className="brand">
@@ -491,7 +498,7 @@ export default function App({
             snapshot={persisted}
             clock={clock}
             month={claimMonth}
-            onMonthChange={setClaimMonth}
+            onMonthChange={(nextMonth) => setSelectedClaimMonth(nextMonth === currentMonth ? null : nextMonth)}
             onOpenDetail={showSavedDetails}
             sync={sync}
             canSync={canSync}

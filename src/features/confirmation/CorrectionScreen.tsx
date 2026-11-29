@@ -95,7 +95,7 @@ function CorrectionEditor({ snapshot, controller, field, voice, synthesis }: Pro
       {speak && !manual && <PrimaryButton variant="secondary" disabled={busy} onClick={replay}>{copy.replay}</PrimaryButton>}
       <p className="small muted">{manual ? copy.keypadMode : copy.inputMode}</p>
       {value.state === 'ambiguous' && <p className="correction-error" role="alert"><Icon name="alert" />{copy.ambiguous}</p>}
-      {(value.state === 'invalid' || snapshot.error === 'INVALID_CORRECTION') && (
+      {value.state !== 'ambiguous' && (value.state === 'invalid' || snapshot.error === 'INVALID_CORRECTION') && (
         <p className="correction-error" role="alert"><Icon name="alert" />{value.state === 'invalid' ? copy.invalid : copy.correctionFailed}</p>
       )}
       {snapshot.correctionAttempts[field] > 0 && <p className="small muted" role="status">{copy.attempts(snapshot.correctionAttempts[field])}</p>}
@@ -150,7 +150,7 @@ function CorrectionEditor({ snapshot, controller, field, voice, synthesis }: Pro
           onClick={() => { if (snapshot.context) controller.useManualControl(snapshot.context); }}>
           {field === 'followUpDate' ? copy.dateManual : copy.manual}
         </PrimaryButton>
-        <p className="small muted">{copy.manualHelp}</p>
+        {field !== 'followUpDate' && <p className="small muted">{copy.manualHelp}</p>}
       </>}
     </section>
   );

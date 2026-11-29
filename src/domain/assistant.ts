@@ -51,18 +51,18 @@ const PATIENT_LATIN: Readonly<Record<string, readonly string[]>> = {
 
 const INTENT_RULES: ReadonlyArray<{ kind: AssistantIntent['kind']; phrases: readonly string[] }> = [
   { kind: 'cancel', phrases: ['रद्द करो', 'रद्द करें', 'रद्द', 'बंद करो', 'cancel', 'close'] },
-  { kind: 'daily_briefing', phrases: ['आज का सारांश', 'आज का साराश', 'सारांश बताओ', 'साराश बताओ', 'सारांश सुनाओ', 'साराश सुनाओ', 'daily briefing', 'briefing', 'summary today', 'today summary'] },
-  { kind: 'claim_blockers', phrases: ['क्लेम तैयार क्यों नहीं', 'क्लेम क्यों नहीं', 'दावे क्यों नहीं', 'ब्लॉकर', 'claim blocker', 'claim blockers', 'claims not ready', 'why are my claims not ready'] },
-  { kind: 'claim_count', phrases: ['कितने क्लेम', 'कितने दावे', 'दावा तैयार', 'claim ready', 'claims ready', 'ready claims', 'how many claims'] },
-  { kind: 'remaining_visits', phrases: ['कितनी मुलाकात बाकी', 'कितनी मुलाक़ात बाकी', 'कितने काम बाकी', 'कितने बाकी', 'remaining visits', 'visits left', 'how many left', 'how many visits remain'] },
-  { kind: 'next_due', phrases: ['अगली मरीज', 'अगली मरीज़', 'अगला नंबर', 'अगला लाभार्थी', 'किसकी बारी', 'next patient', 'next visit', 'who is next'] },
+  { kind: 'daily_briefing', phrases: ['आज का सारांश', 'आज का साराश', 'सारांश बताओ', 'साराश बताओ', 'सारांश सुनाओ', 'साराश सुनाओ', 'daily briefing', 'briefing', 'summary today', 'today summary', 'aaj ka summary', 'aaj ka saransh', 'summary batao', 'briefing sunao', 'aaj ki briefing'] },
+  { kind: 'claim_blockers', phrases: ['क्लेम तैयार क्यों नहीं', 'क्लेम क्यों नहीं', 'दावे क्यों नहीं', 'ब्लॉकर', 'claim blocker', 'claim blockers', 'claims not ready', 'why are my claims not ready', 'claim ready kyu nahi', 'claim ready kyon nahi', 'claim kyu nahi', 'claims kyon nahi', 'mere claim ready kyu nahi'] },
+  { kind: 'claim_count', phrases: ['कितने क्लेम', 'कितने दावे', 'दावा तैयार', 'claim ready', 'claims ready', 'ready claims', 'how many claims', 'kitne claim', 'kitne daave'] },
+  { kind: 'remaining_visits', phrases: ['कितनी मुलाकात बाकी', 'कितनी मुलाक़ात बाकी', 'कितने काम बाकी', 'कितने बाकी', 'remaining visits', 'visits left', 'how many left', 'how many visits remain', 'kitni mulakat baki', 'kitni baki'] },
+  { kind: 'next_due', phrases: ['अगली मरीज', 'अगली मरीज़', 'अगला नंबर', 'अगला लाभार्थी', 'किसकी बारी', 'next patient', 'next visit', 'who is next', 'agli patient', 'agli mariz', 'kiski bari'] },
   { kind: 'request_review', phrases: ['रिकॉर्ड सेव', 'रिकॉर्ड सेव करो', 'मुलाकात सेव करो', 'समीक्षा खोलो', 'आगे बढ़ो', 'save record', 'open review', 'final review'] },
-  { kind: 'correction_tasks', phrases: ['कौन से रिकॉर्ड ठीक करने हैं', 'कौन सी रिकॉर्ड ठीक करने हैं', 'कौन से रिकॉर्ड ठीक करें', 'कौन सी रिकॉर्ड ठीक करें', 'रिकॉर्ड ठीक करने हैं', 'कौन सा रिकॉर्ड ठीक करना है', 'कौन से सुधार करने हैं', 'सुधार के काम', 'सुधार के काम दिखाओ', 'सुधार के रिकॉर्ड', 'सुधार की सूची', 'सुधार सूची', 'क्या ठीक करना है', 'कौन से सुधार बाकी', 'which records need correcting', 'which records need correction', 'correction tasks', 'pending corrections', 'show corrections', 'records to correct'] },
-  { kind: 'open_correction', phrases: ['सुधार वाली जानकारी', 'सुधार वाला रिकॉर्ड खोलो', 'सुधार वाला रिकॉर्ड', 'सुधार खोलो', 'सुधार शुरू करो', 'रिकॉर्ड ठीक करो', 'open correction', 'start correction', 'correction for'] },
-  { kind: 'follow_up_summary', phrases: ['आज किसका फॉलो अप', 'आज के फॉलो अप', 'आज का फॉलो अप', 'आज देय फॉलो अप', 'कितने फॉलो अप बाकी', 'कौन से फॉलो अप', 'फॉलो अप दिखाओ', 'फॉलो अप सूची', 'फॉलो अप बताओ', 'अगली मुलाकात कब है', 'अगली मुलाक़ात कब है', 'देर हो गई वाली मुलाकातें', 'देर हो गई फॉलो अप', 'देर से फॉलो अप', 'आने वाले फॉलो अप', 'overdue follow up', 'follow up schedule', 'next follow up', 'follow ups due today', 'follow up due today', 'follow ups today', 'follow up today', 'today follow up', 'upcoming follow up', 'how many follow up', 'follow ups remaining', 'show follow up'] },
-  { kind: 'patient_memory', phrases: ['पिछली मुलाकात', 'पिछली मुलाक़ात', 'पिछला रिकॉर्ड', 'इतिहास', 'history', 'previous visit', 'last visit', 'memory'] },
-  { kind: 'select_patient', phrases: ['मुलाकात शुरू', 'मुलाक़ात शुरू', 'जांच शुरू', 'चुनो', 'खोलो', 'start visit', 'select', 'open visit'] },
-  { kind: 'navigate', phrases: ['आज की मुलाकात', 'आज की मुलाक़ात', 'होम दिखाओ', 'today screen', 'open today', 'show today', 'पिछली मुलाकातें', 'मेरी मुलाकातें', 'हिस्ट्री दिखाओ', 'open visits', 'visit history', 'show visits', 'क्लेम दिखाओ', 'दावा दिखाओ', 'क्लेम स्क्रीन', 'open claims', 'show claims'] },
+  { kind: 'correction_tasks', phrases: ['कौन से रिकॉर्ड ठीक करने हैं', 'कौन सी रिकॉर्ड ठीक करने हैं', 'कौन से रिकॉर्ड ठीक करें', 'कौन सी रिकॉर्ड ठीक करें', 'रिकॉर्ड ठीक करने हैं', 'कौन सा रिकॉर्ड ठीक करना है', 'कौन से सुधार करने हैं', 'सुधार के काम', 'सुधार के काम दिखाओ', 'सुधार के रिकॉर्ड', 'सुधार की सूची', 'सुधार सूची', 'क्या ठीक करना है', 'कौन से सुधार बाकी', 'लंबित सुधार', 'which records need correcting', 'which records need correction', 'correction tasks', 'pending corrections', 'show corrections', 'records to correct', 'kaun se record thik', 'kaun se record theek', 'sudhar ke kaam', 'lambit sudhar'] },
+  { kind: 'open_correction', phrases: ['सुधार वाली जानकारी', 'सुधार वाला रिकॉर्ड खोलो', 'सुधार वाला रिकॉर्ड', 'सुधार खोलो', 'सुधार शुरू करो', 'रिकॉर्ड ठीक करो', 'open correction', 'start correction', 'correction for', 'sudhar shuru karo', 'sudhar kholo'] },
+  { kind: 'follow_up_summary', phrases: ['आज किसका फॉलो अप', 'आज के फॉलो अप', 'आज का फॉलो अप', 'आज देय फॉलो अप', 'कितने फॉलो अप बाकी', 'कौन से फॉलो अप', 'फॉलो अप दिखाओ', 'फॉलो अप सूची', 'फॉलो अप बताओ', 'अगली मुलाकात कब है', 'अगली मुलाक़ात कब है', 'देर हो गई वाली मुलाकातें', 'देर हो गई फॉलो अप', 'देर से फॉलो अप', 'आने वाले फॉलो अप', 'overdue follow up', 'follow up schedule', 'next follow up', 'follow ups due today', 'follow up due today', 'follow ups today', 'follow up today', 'today follow up', 'upcoming follow up', 'how many follow up', 'follow ups remaining', 'show follow up', 'aaj kiska follow up', 'aaj ka follow up', 'follow up dikhao', 'follow up batao', 'kitne follow up'] },
+  { kind: 'patient_memory', phrases: ['पिछली मुलाकात', 'पिछली मुलाक़ात', 'पिछला रिकॉर्ड', 'इतिहास', 'history', 'previous visit', 'last visit', 'memory', 'pichhli mulakat', 'pichli mulakat', 'pichhla record', 'pichla record'] },
+  { kind: 'select_patient', phrases: ['मुलाकात शुरू', 'मुलाक़ात शुरू', 'जांच शुरू', 'चुनो', 'खोलो', 'start visit', 'select', 'open visit', 'mulakat shuru', 'mulaqat shuru', 'visit shuru', 'kholo', 'chuno'] },
+  { kind: 'navigate', phrases: ['आज की मुलाकात', 'आज की मुलाक़ात', 'होम दिखाओ', 'today screen', 'open today', 'show today', 'पिछली मुलाकातें', 'मेरी मुलाकातें', 'हिस्ट्री दिखाओ', 'open visits', 'visit history', 'show visits', 'क्लेम दिखाओ', 'दावा दिखाओ', 'क्लेम स्क्रीन', 'open claims', 'show claims', 'claims dikhao', 'history dikhao'] },
 ];
 
 function stripFillerWords(normalized: string, extraPhrases: readonly string[]): string {
@@ -70,7 +70,11 @@ function stripFillerWords(normalized: string, extraPhrases: readonly string[]): 
   for (const phrase of [...extraPhrases].sort((a, b) => b.length - a.length)) {
     out = out.replaceAll(` ${normalizeText(phrase)} `, ' ');
   }
-  const fillers = ['की', 'के', 'का', 'को', 'से', 'वाली', 'वाले', 'वाला', 'मेरी', 'मेरे', 'बताओ', 'बताइए', 'दिखाओ', 'दिखाइए', 'करो', 'करें', 'है', 'हैं', 'for', 'of', 'wife', 'the', 'show', 'tell', 'start', 'open', 'patient'];
+  const fillers = [
+    'की', 'के', 'का', 'को', 'से', 'वाली', 'वाले', 'वाला', 'मेरी', 'मेरे', 'बताओ', 'बताइए', 'दिखाओ', 'दिखाइए', 'करो', 'करें', 'है', 'हैं',
+    'ki', 'ke', 'ka', 'ko', 'se', 'wali', 'wale', 'wala', 'meri', 'mere', 'batao', 'dikhao', 'karo', 'hai', 'mulakat', 'mulaqat', 'shuru',
+    'for', 'of', 'wife', 'the', 'show', 'tell', 'start', 'open', 'patient',
+  ];
   for (const f of fillers) out = out.replaceAll(` ${normalizeText(f)} `, ' ');
   out = out.replace(/\s+[?.,!।]+\s+/g, ' ').replace(/^\s*[?.,!।]+\s*|\s*[?.,!।]+\s*$/g, '');
   return out.replace(/\s+/g, ' ').trim();

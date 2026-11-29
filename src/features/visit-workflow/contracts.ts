@@ -111,6 +111,7 @@ export interface VisitController {
   startCorrection(visit: Visit, request: CorrectionRequest, consent?: VoiceConsent): boolean;
   startFollowUp(beneficiary: Beneficiary, task: FollowUpDraftLink, consent?: VoiceConsent): boolean;
   consent(decision: 'granted' | 'declined', context: VisitSessionContext): boolean;
+  grantConsent?(): boolean;
   revokeConsent(): boolean;
   retryPersistence(): boolean;
   setTranscriptInput(text: string, context: VisitSessionContext): boolean;

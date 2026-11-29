@@ -9,6 +9,7 @@ const separators = new Set([
   '/', 'by', 'upar', 'over', 'बाय', 'ऊपर', 'बटा', 'बटे',
   'बता', 'बात', 'बाई', 'बाये', 'बाए', 'बाएं', 'ओवर', 'स्लैश', 'slash', 'upon', '-',
 ]);
+const ENGLISH_ALPHA_WORD = /^[a-z]+$/;
 const bpGlue = new Set([':', '=', 'tha', 'hai', 'was', 'is', 'था', 'है']);
 const bpFillers = new Set([
   'अभी', 'आज', 'abhi', 'aaj', 'लगभग', 'करीब', 'lagbhag', 'kareeb',
@@ -17,6 +18,7 @@ const bpFillers = new Set([
 const bpUncertainty = new Set(['शायद', 'shayad', 'maybe']);
 const bpCopulas = new Set(['hai', 'tha', 'है', 'था', 'is', 'was']);
 const bpJoiners = new Set(['aur', 'और', 'and', 'ya', 'या', 'or', ',', ';']);
+const bpContrastives = new Set(['lekin', 'लेकिन', 'par', 'पर', 'parantu', 'परंतु', 'magar', 'मगर', 'kintu', 'किंतु', 'but', 'however', 'now', 'ab', 'अब', 'abhi', 'अभी']);
 const bpTrailingUnits = new Set([
   ...MONTH_UNITS, 'din', 'दिन', 'day', 'days',
   'hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'saptah', 'saptaah', 'सप्ताह', 'week', 'weeks',
@@ -31,15 +33,18 @@ const calendarMonthWords = new Set([
 ]);
 const bpUncertainSingleWords = new Set([
   'kya', 'क्या', '?', 'nahi', 'nahin', 'नहीं', 'नही', 'not', 'no',
-  'shayad', 'शायद', 'maybe', 'pehle', 'पहले', 'pichhle', 'पिछले',
+  'shayad', 'शायद', 'maybe', 'pehle', 'पहले', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous',
+  'galat', 'गलत', 'galti', 'गलती', 'wrong', 'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if',
 ]);
 const bpUncertainTwoWords: readonly (readonly [string, string])[] = [
   ['ya', 'nahi'], ['या', 'नहीं'], ['ho', 'sakta'], ['ho', 'sakti'], ['हो', 'सकता'], ['हो', 'सकती'],
+  ['ho', 'to'], ['ho', 'toh'], ['हो', 'तो'], ['न', 'लिखें'], ['नहीं', 'लिखें'], ['na', 'likhen'],
   ['pata', 'nahi'], ['pata', 'nahin'], ['पता', 'नहीं'],
 ];
 
-const pregnancyNonGestationAfter = new Set(['baad', 'बाद', 'later', 'pehle', 'पहले', 'ago']);
-const pregnancyNonGestationBefore = new Set(['after', 'in', 'har', 'हर', 'every', 'agle', 'agale', 'अगले', 'next']);
+const pregnancyNonGestationAfter = new Set(['baad', 'बाद', 'later', 'pehle', 'पहले', 'ago', 'se', 'से', 'tak', 'तक', 'mein', 'me', 'में']);
+const pregnancyNonGestationBefore = new Set(['after', 'in', 'har', 'हर', 'every', 'agle', 'agale', 'अगले', 'next', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous', 'is', 'इस']);
+const pregnancyFractionModifiers = new Set(['साढ़े', 'साढे', 'sadhe', 'सवा', 'sawa', 'पौने', 'paune', 'ढाई', 'अढ़ाई', 'dhai', 'डेढ़', 'dedh', 'आधा', 'half']);
 const pregnancyUncertainWords = new Set([
   'nahi', 'nahin', 'नहीं', 'नही', 'not', 'no', 'shayad', 'शायद', 'maybe', 'kya', 'क्या', '?',
 ]);
@@ -47,6 +52,47 @@ const pregnancyUncertainTwoWords: readonly (readonly [string, string])[] = [
   ['ya', 'nahi'], ['या', 'नहीं'], ['ho', 'sakta'], ['ho', 'sakti'], ['हो', 'सकता'], ['हो', 'सकती'],
   ['pata', 'nahi'], ['pata', 'nahin'], ['पता', 'नहीं'],
 ];
+
+const THIRD_PARTY_PEOPLE = new Set([
+  'पड़ोसन', 'परोसन', 'पड़ोसी', 'परोसी', 'padosan', 'padosi', 'neighbor', 'neighbour',
+  'पति', 'husband', 'माँ', 'मां', 'mother', 'बहन', 'sister',
+  'सास', 'बेटी', 'बेटा', 'भाभी', 'चाची', 'मौसी', 'नानी', 'दादी',
+]);
+const THIRD_PARTY_LINKERS = new Set(['का', 'की', 'के', 'को', 'ने', 'ka', 'ki', 'ke', 'ko', 'ne', "'", 's']);
+// Distinct downstream/upstream clinical clauses isolate unpunctuated Whisper negations like "कोई लक्षण नहीं".
+const OPTIONAL_NEG_BOUNDARY_WORDS = [
+  'लक्षण', 'दिक्कत', 'सूजन', 'बुखार', 'सिरदर्द', 'खून', 'धुंधला',
+  'दवा', 'दवाई', 'दवाइयां', 'दवाइयाँ', 'गोली', 'गोलियां', 'गोलियाँ', 'टैबलेट', 'टीका',
+  'आईएफए', 'टीटी', 'आयरन', 'फोलिक', 'टिटनेस',
+  'symptoms', 'symptom', 'swelling', 'fever', 'headache', 'bleeding', 'medicine', 'medicines', 'ifa', 'tt',
+  'lakshan', 'dikkat', 'soojan', 'sujan', 'bukhaar', 'bukhar', 'dawa', 'dawai', 'goli', 'teeka',
+];
+
+function localFieldClause(tokens: readonly Token[], start: number, end: number): { start: number; end: number } {
+  const bounds = clauseBounds(tokens, start);
+  const optionalAnchors = phraseMatches(tokens, OPTIONAL_NEG_BOUNDARY_WORDS);
+  const breakWords = new Set([...bpCopulas, ...bpJoiners, ...sentenceBreaks, 'है', 'हैं', 'था', 'थी', 'थे', 'दी', 'दिया', 'ली', 'मिली', 'लगा', 'लगी']);
+  let localStart = bounds.start;
+  for (let i = optionalAnchors.length - 1; i >= 0; i -= 1) {
+    const anchor = optionalAnchors[i]!;
+    if (anchor.end <= start && anchor.start >= bounds.start) {
+      let clauseEnd = anchor.end;
+      while (clauseEnd < start && clauseEnd < bounds.end && !breakWords.has(tokens[clauseEnd]?.text ?? '')) clauseEnd += 1;
+      if (clauseEnd < start && breakWords.has(tokens[clauseEnd]?.text ?? '')) clauseEnd += 1;
+      localStart = Math.max(localStart, clauseEnd);
+      break;
+    }
+  }
+  let localEnd = bounds.end;
+  for (const anchor of optionalAnchors) {
+    if (anchor.start >= end && anchor.start < bounds.end) {
+      localEnd = Math.min(localEnd, anchor.start);
+      break;
+    }
+  }
+  // Ignore trailing "कोई <concept> नहीं" if directly adjacent before localEnd.
+  return { start: localStart, end: localEnd };
+}
 
 function parseNumberOrOrdinal(input: string): NumberParseResult {
   const cardinal = parseNumber(input);
@@ -70,8 +116,21 @@ type Pair = { value: BP | null; range: TokenMatch; consumed: number[]; ambiguous
 function thirdPartyAttribution(tokens: readonly Token[], index: number): boolean {
   const floor = clauseBounds(tokens, index).start;
   const words = tokens.slice(Math.max(floor, index - 6), index).map(({ text }) => text);
-  const people = new Set(['पड़ोसन', 'पड़ोसी', 'padosan', 'padosi', 'neighbor', 'neighbour', 'पति', 'husband', 'माँ', 'मां', 'mother', 'बहन', 'sister']);
-  return words.some((word) => people.has(word)) && words.some((word) => ['का', 'की', 'के', 'ka', 'ki', 'ke', "'", 's'].includes(word));
+  return words.some((word) => THIRD_PARTY_PEOPLE.has(word)) && words.some((word) => THIRD_PARTY_LINKERS.has(word));
+}
+
+function isValidBPSeparator(tokens: readonly Token[], index: number, start: number, limit: number): boolean {
+  const word = tokens[index]?.text ?? '';
+  if (!separators.has(word)) return false;
+  if (word === 'बात') {
+    return index > start && index + 1 < limit && isNumberToken(tokens[index - 1]);
+  }
+  if (word === '-') {
+    const prev = tokens[index - 1]?.text ?? '';
+    const next = tokens[index + 1]?.text ?? '';
+    if (ENGLISH_ALPHA_WORD.test(prev) && ENGLISH_ALPHA_WORD.test(next)) return false;
+  }
+  return true;
 }
 
 function readPair(tokens: readonly Token[], from: number, limit: number, evidenceStart: number): Pair {
@@ -89,14 +148,30 @@ function readPair(tokens: readonly Token[], from: number, limit: number, evidenc
     }
   }
   let separator = start;
-  while (separator < Math.min(limit, start + 9) && !separators.has(tokens[separator]?.text ?? '')) separator += 1;
-  if (separator >= Math.min(limit, start + 9)) {
+  const sepLimit = Math.min(limit, start + 9);
+  while (separator < sepLimit && !isValidBPSeparator(tokens, separator, start, sepLimit)) separator += 1;
+  if (separator >= sepLimit) {
     return { value: null, range: { start: evidenceStart, end: Math.min(limit, Math.max(start + 1, Math.min(limit, start + 8))) }, consumed: [], ambiguous: false };
   }
-  const left = parseBPNumber(tokenText(tokens, start, separator));
+  let numStart = start;
+  while (
+    numStart < separator
+    && !isNumberToken(tokens[numStart])
+    && !/^[-+.]?[0-9०-९]/u.test(tokens[numStart]?.text ?? '')
+    && parseBPNumber(tokenText(tokens, numStart, separator)).status !== 'parsed'
+    && !bpUncertainSingleWords.has(tokens[numStart]?.text ?? '')
+    && !bpJoiners.has(tokens[numStart]?.text ?? '')
+  ) {
+    numStart += 1;
+  }
+  const left = parseBPNumber(tokenText(tokens, numStart, separator));
   const right = numberPrefix(tokens, separator + 1, limit, parseBPNumber);
   if (left.status !== 'parsed' || !right || right.value === null) {
     return { value: null, range: { start: evidenceStart, end: Math.min(limit, separator + 5) }, consumed: [], ambiguous: left.status === 'ambiguous' || !!right?.ambiguous };
+  }
+  if (tokens[separator]?.text === '-' && Number.isInteger(left.value) && Number.isInteger(right.value) && left.value - right.value <= 20) {
+    // Reject narrow dash ranges such as "140-130" while retaining clear BP values like "120-80".
+    return { value: null, range: { start: evidenceStart, end: right.end }, consumed: [], ambiguous: true };
   }
   // A three-component date/ratio must never be truncated into a BP pair.
   if (['/', '-'].includes(tokens[right.end]?.text ?? '') && isNumberToken(tokens[right.end + 1])) {
@@ -121,10 +196,11 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
   const starts = anchors.length ? anchors : targeted && tokens.length ? [{ start: 0, end: 0 }] : [];
   if (!starts.length) return missing();
   const pairs: Pair[] = [];
-  for (const anchor of starts) {
+  for (let anchorIdx = 0; anchorIdx < starts.length; anchorIdx += 1) {
+    const anchor = starts[anchorIdx]!;
     let limit = anchor.end;
     while (limit < tokens.length && !sentenceBreaks.has(tokens[limit]?.text ?? '')) limit += 1;
-    const nextAnchor = anchors.find((next) => next.start > anchor.start);
+    const nextAnchor = anchors.length > 0 && anchorIdx + 1 < starts.length ? starts[anchorIdx + 1] : undefined;
     if (nextAnchor) limit = Math.min(limit, nextAnchor.start);
     const pair = readPair(tokens, anchor.end, limit, anchor.start);
     // A reading can immediately precede its label: "130/90 BP hai".
@@ -136,7 +212,11 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
       const found = readPair(tokens, from, previousEnd, from);
       if (found.value && found.range.end === previousEnd
         && !isNumberToken(tokens[from - 1]) && !['/', '-'].includes(tokens[from - 1]?.text ?? '')) {
-        preceding = { ...found, range: { start: from, end: anchor.end }, consumed: indices(from, anchor.end) };
+        preceding = {
+          ...found,
+          range: { start: from, end: pair.value ? previousEnd : anchor.end },
+          consumed: indices(from, pair.value ? previousEnd : anchor.end),
+        };
         break;
       }
     }
@@ -145,7 +225,7 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
       pairs.push(preceding);
       // Check for competing readings preceding the anchor: "130/90 aur 150/100 BP hai".
       let prevStart = preceding.range.start;
-      const prevAnchorEnd = anchors.filter((a) => a.end <= anchor.start).at(-1)?.end ?? 0;
+      const prevAnchorEnd = anchorIdx > 0 ? starts[anchorIdx - 1]!.end : 0;
       while (prevStart > prevAnchorEnd && bpJoiners.has(tokens[prevStart - 1]?.text ?? '')) {
         let prevEnd = prevStart - 1;
         while (prevEnd > prevAnchorEnd && bpCopulas.has(tokens[prevEnd - 1]?.text ?? '')) prevEnd -= 1;
@@ -164,13 +244,21 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
         prevStart = earlier.range.start;
       }
     }
-    // One BP anchor can introduce competing pairs joined by aur/and (with optional copula).
+    // Check competing readings joined across copula/joiners OR contrastive transitions ("था, लेकिन अब 150/100" / "था। अभी 150/100").
     let cursor = pair.range.end;
     while (pair.value) {
-      while (cursor < tokens.length && bpCopulas.has(tokens[cursor]?.text ?? '')) cursor += 1;
-      if (!bpJoiners.has(tokens[cursor]?.text ?? '')) break;
-      const continuedLimit = [',', ';'].includes(tokens[cursor]?.text ?? '') ? clauseBounds(tokens, cursor + 1, false).end : limit;
-      const next = readPair(tokens, cursor + 1, continuedLimit, cursor + 1);
+      let scan = cursor;
+      while (scan < tokens.length && (bpCopulas.has(tokens[scan]?.text ?? '') || tokens[scan]?.text === '.' || tokens[scan]?.text === ';')) {
+        scan += 1;
+      }
+      const atJoiner = bpJoiners.has(tokens[scan]?.text ?? '') || bpContrastives.has(tokens[scan]?.text ?? '');
+      const crossedBreak = scan > cursor;
+      if (!atJoiner && !crossedBreak) break;
+      while (scan < tokens.length && (bpJoiners.has(tokens[scan]?.text ?? '') || bpContrastives.has(tokens[scan]?.text ?? '') || bpCopulas.has(tokens[scan]?.text ?? ''))) {
+        scan += 1;
+      }
+      const nextStop = Math.min(nextAnchor?.start ?? tokens.length, scan + 12);
+      const next = readPair(tokens, scan, nextStop, scan);
       if (!next.value) break;
       pairs.push(next);
       cursor = next.range.end;
@@ -186,8 +274,8 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
     return candidate<BP>(null, 'ambiguous', context.source, spans, [], 'BP_PERSON_REQUIRES_CLARIFICATION');
   }
   const uncertain = pairs.some(({ range }) => {
-    const bounds = clauseBounds(tokens, range.start);
-    return hasUncertaintyInClause(tokens, bounds.start, bounds.end, bpUncertainSingleWords, bpUncertainTwoWords);
+    const local = localFieldClause(tokens, range.start, range.end);
+    return hasUncertaintyInClause(tokens, local.start, local.end, bpUncertainSingleWords, bpUncertainTwoWords);
   });
   if (uncertain && value) return candidate<BP>(null, 'ambiguous', context.source, spans, [], 'BP_CONTEXT_REQUIRES_CLARIFICATION');
   const valid = validateBP(value).valid;
@@ -200,7 +288,7 @@ export function parsePregnancy(transcript: string, tokens: readonly Token[], con
   const bpAnchors = units.length ? phraseMatches(tokens, BP_ANCHORS) : [];
   const readings: { value: number | null; range: TokenMatch; ambiguous: boolean }[] = [];
   for (const unit of units) {
-    // Future/past/recurring intervals are not pregnancy duration.
+    // Future/past/recurring intervals and "1 महीने में" follow-ups are not pregnancy duration.
     const afterWord = tokens[unit.end]?.text ?? '';
     if (pregnancyNonGestationAfter.has(afterWord)) continue;
     if ((afterWord === 'ke' || afterWord === 'के') && ['baad', 'बाद'].includes(tokens[unit.end + 1]?.text ?? '')) continue;
@@ -208,16 +296,23 @@ export function parsePregnancy(transcript: string, tokens: readonly Token[], con
     const before = numberSuffix(tokens, bounds.start, unit.start, parseNumberOrOrdinal);
     const preToken = tokens[(before?.start ?? unit.start) - 1]?.text ?? '';
     if (pregnancyNonGestationBefore.has(preToken)) continue;
-    const after = before ? null : numberPrefix(tokens, unit.end, bounds.end);
+    const after = before ? null : numberPrefix(tokens, unit.end, bounds.end, parseNumberOrOrdinal);
     const found = before ?? after;
     const previousBP = bpAnchors.filter((anchor) => anchor.end <= (before?.start ?? bounds.start)).at(-1);
-    const priorPair = previousBP && before ? readPair(tokens, previousBP.end, before.start, previousBP.start) : null;
-    const clauseUncertain = hasUncertaintyInClause(tokens, bounds.start, bounds.end, pregnancyUncertainWords, pregnancyUncertainTwoWords);
+    const priorPair = previousBP && before && previousBP.end >= bounds.start
+      ? readPair(tokens, previousBP.end, Math.min(bounds.end, before.end), previousBP.start)
+      : null;
+    if (priorPair?.range && priorPair.range.end > (before?.start ?? unit.start)) continue;
+    const matchStart = before?.start ?? unit.start;
+    const matchEnd = after?.end ?? unit.end;
+    const local = localFieldClause(tokens, matchStart, matchEnd);
+    const clauseUncertain = hasUncertaintyInClause(tokens, local.start, local.end, pregnancyUncertainWords, pregnancyUncertainTwoWords);
+    const fractional = pregnancyFractionModifiers.has(preToken);
     readings.push({
-      value: thirdPartyAttribution(tokens, before?.start ?? unit.start) ? null : found?.value ?? null,
-      range: { start: before?.start ?? unit.start, end: after?.end ?? unit.end },
+      value: thirdPartyAttribution(tokens, matchStart) || fractional ? null : found?.value ?? null,
+      range: { start: fractional ? matchStart - 1 : matchStart, end: matchEnd },
       ambiguous: clauseUncertain
-        || thirdPartyAttribution(tokens, before?.start ?? unit.start)
+        || thirdPartyAttribution(tokens, matchStart)
         || !!found?.ambiguous
         || (!!before && isNumberToken(tokens[before.start - 1]) && before.start > bounds.start && !priorPair?.value),
     });

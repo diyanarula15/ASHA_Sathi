@@ -122,10 +122,11 @@ export function selectDailyBriefing(
 
   const month = today.slice(0, 7);
   const correctionRequests = snapshot.correctionRequests ?? [];
+  const visibleCorrections = correctionRequests.filter((req) => req.deliveredToLocal || req.status !== 'requested');
   const followUpCompletions = snapshot.followUpCompletions ?? [];
   const due = selectDueListSummary(snapshot.beneficiaries, snapshot.savedVisits);
   const monthly = selectClaimReadiness(snapshot.savedVisits, month, correctionRequests);
-  const followUpTasks = selectFollowUpTasks(snapshot.savedVisits, correctionRequests, followUpCompletions, today);
+  const followUpTasks = selectFollowUpTasks(snapshot.savedVisits, visibleCorrections, followUpCompletions, today);
   const followUpSummary = selectFollowUpSummary(followUpTasks, today);
   const deliveredCorrectionCount = correctionRequests.filter(
     (req) => req.deliveredToLocal && req.status === 'requested',

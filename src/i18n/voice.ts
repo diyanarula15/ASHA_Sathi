@@ -32,6 +32,7 @@ export const voiceCopy = {
   recovered: 'पूरा नहीं सुना गया — जाँचकर लिखें',
   recoveredUse: 'इसे लिखे हुए पाठ में डालें',
   manualEmphasis: 'लिखकर या अंकों से भरें',
+  confirmationRetryHint: 'जवाब स्पष्ट नहीं समझा जा सका — "हाँ" या "नहीं" फिर से बोलें या नीचे बटन दबाएँ।',
   unavailable: {
     unsupported: 'इस फ़ोन पर आवाज़ पहचान उपलब्ध नहीं है। लिखकर भरें या नमूना चलाएँ।',
     offline: 'इंटरनेट नहीं है। आवाज़ पहचान बंद है; लिखकर भरें।',
@@ -43,10 +44,12 @@ export const voiceCopy = {
     noSpeech: 'माइक चालू हुआ, लेकिन कोई बोलना नहीं सुना गया। फिर बोलिए।',
     connection: 'माइक या आवाज़ सेवा शुरू नहीं हुई। ब्राउज़र की माइक अनुमति जाँचें और फिर कोशिश करें।',
     serviceNotReady: 'आवाज़ सेवा ऑडियो शुरू होने से पहले रुक गई। ब्राउज़र की आवाज़ सेवा और माइक अनुमति जाँचें।',
+    localServiceNotReady: 'स्थानीय आवाज़ सेवा अभी व्यस्त या तैयार नहीं है। थोड़ी देर रुककर फिर कोशिश करें या लिखकर भरें।',
     serviceNotAllowed: 'यह ब्राउज़र आवाज़ सेवा की अनुमति नहीं दे रहा है। समर्थित ब्राउज़र और उसकी सेटिंग्स जाँचें।',
     insecureContext: 'माइक के लिए localhost या HTTPS पर ऐप खोलें।',
     startFailed: 'आवाज़ पहचान शुरू नहीं हो सकी। ब्राउज़र की माइक और आवाज़ सेवा सेटिंग्स जाँचें।',
     network: 'आवाज़ सेवा से नेटवर्क कनेक्शन नहीं बन पाया या टूट गया। इंटरनेट और ब्राउज़र की सेवा जाँचें।',
+    localNetwork: 'स्थानीय आवाज़ सेवा से संपर्क नहीं हो पाया। फिर कोशिश करें या लिखकर भरें।',
     notAllowed: 'माइक की अनुमति नहीं मिली। लिखकर भरें।',
     audioCapture: 'माइक उपलब्ध नहीं है। लिखकर भरें।',
     audioTooLarge: 'रिकॉर्डिंग बहुत बड़ी है। छोटी रिकॉर्डिंग में फिर बोलिए।',
@@ -84,6 +87,7 @@ registerCopy(voiceCopy, {
   recovered: 'Not fully heard — check and type it',
   recoveredUse: 'Put this into the written text',
   manualEmphasis: 'Type it or use the number pad',
+  confirmationRetryHint: 'Answer was not clear — say "Yes" or "No" again, or tap a button below.',
   unavailable: {
     unsupported: 'Voice recognition is not available on this phone. Type it in or try a sample.',
     offline: 'No internet. Voice recognition is off; type it in.',
@@ -95,10 +99,12 @@ registerCopy(voiceCopy, {
     noSpeech: 'The mic started, but no speech was detected. Speak again.',
     connection: 'The microphone or speech service did not start. Check browser microphone permission and retry.',
     serviceNotReady: 'The speech service ended before audio capture started. Check browser speech support and mic permission.',
+    localServiceNotReady: 'Local speech recognition is busy or still starting. Wait a moment and try again, or type it in.',
     serviceNotAllowed: 'This browser did not allow its speech service. Check browser support and settings.',
     insecureContext: 'Open the app on localhost or HTTPS to use the microphone.',
     startFailed: 'Speech recognition could not start. Check browser microphone and speech-service settings.',
     network: 'The speech service could not connect or lost its network connection. Check internet and browser service availability.',
+    localNetwork: 'Could not reach the local speech service. Try again or type it in.',
     notAllowed: 'Mic permission was not given. Type it in.',
     audioCapture: 'Mic is not available. Type it in.',
     audioTooLarge: 'The recording is too large. Try a shorter recording.',
@@ -107,14 +113,17 @@ registerCopy(voiceCopy, {
   },
 });
 
-export function failureMessage(code: RecognitionErrorCode | undefined): string {
+export function failureMessage(code: RecognitionErrorCode | undefined, provider?: 'local' | 'browser'): string {
   if (code === 'connection-timeout') return voiceCopy.failure.connection;
-  if (code === 'service-not-ready') return voiceCopy.failure.serviceNotReady;
+  if (code === 'service-not-ready') {
+    return provider === 'local' ? voiceCopy.failure.localServiceNotReady : voiceCopy.failure.serviceNotReady;
+  }
   if (code === 'service-not-allowed') return voiceCopy.failure.serviceNotAllowed;
   if (code === 'insecure-context') return voiceCopy.failure.insecureContext;
   if (code === 'start-failed') return voiceCopy.failure.startFailed;
   if (code === 'no-speech') return voiceCopy.failure.noSpeech;
-  if (code === 'network' || code === 'offline') return voiceCopy.failure.network;
+  if (code === 'network') return provider === 'local' ? voiceCopy.failure.localNetwork : voiceCopy.failure.network;
+  if (code === 'offline') return voiceCopy.failure.network;
   if (code === 'not-allowed') return voiceCopy.failure.notAllowed;
   if (code === 'audio-capture') return voiceCopy.failure.audioCapture;
   if (code === 'audio-too-large') return voiceCopy.failure.audioTooLarge;

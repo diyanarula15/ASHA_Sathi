@@ -506,6 +506,26 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       });
       return true;
     },
+    grantConsent() {
+      cancelSpeech();
+      if (!writeConsent('granted')) {
+        publish({ persistenceError: 'CONSENT_WRITE_FAILED' }, false);
+        return false;
+      }
+      if (!snapshot.engine || snapshot.phase === 'finalized' || snapshot.phase === 'finalizing') {
+        publish({ consent: 'granted', error: null, persistenceError: null }, false);
+        return true;
+      }
+      publish({
+        consent: 'granted',
+        error: null,
+        persistenceError: null,
+        ...(snapshot.phase === 'consent_required'
+          ? { phase: persistence && draftStep === 'review' ? 'extracted' : 'ready' }
+          : {}),
+      });
+      return true;
+    },
     revokeConsent() {
       if (snapshot.phase !== 'finalizing') generation += 1;
       cancelSpeech();

@@ -228,6 +228,18 @@ function isRequiredKey(field: string | undefined): field is RequiredKey {
   return field === 'bp' || field === 'monthsPregnant' || field === 'followUpDate';
 }
 
+export const reviewFlagReasons: Record<string, string> = {
+  BP_REVIEW: 'BP सीमा तक पहुँचा',
+  BLEEDING_REVIEW: 'खून आना बताया गया',
+  BP_WITH_HEADACHE_OR_BLURRED_VISION: 'बढ़े हुए BP के साथ सिरदर्द या धुंधला दिखना बताया गया',
+};
+
+registerCopy(reviewFlagReasons, {
+  BP_REVIEW: 'BP reached threshold',
+  BLEEDING_REVIEW: 'Bleeding reported',
+  BP_WITH_HEADACHE_OR_BLURRED_VISION: 'Elevated BP reported with headache or blurred vision',
+});
+
 /** Hindi text for a domain rejection; null means the caller shows the generic line with the code. */
 export function saveReasonText(reason: SaveRejection): string | null {
   const { code, field } = reason;

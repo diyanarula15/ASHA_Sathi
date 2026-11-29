@@ -9,6 +9,7 @@ MODEL_NAME = "small"
 PROMPTS_BY_CONTEXT: dict[str, str] = {
     "visit_summary": "बीपी, बाय, बटा, IFA, आई एफ ए, TT, टी टी, फॉलो अप।",
     "confirmation": "हाँ, नहीं, जी हाँ, सही है, गलत है।",
+    "assistant": "सुनीता, कमला, आज का सारांश, फॉलो अप, क्लेम, सुधार।",
     "bp": "बीपी, ब्लड प्रेशर, एक सौ, बाय, बटा।",
     "monthsPregnant": "महीने, महीना, गर्भावस्था।",
     "followUpDate": "दिन बाद, हफ्ते बाद, महीने बाद, अगली मुलाक़ात, फॉलो अप।",
@@ -18,13 +19,14 @@ PROMPTS_BY_CONTEXT: dict[str, str] = {
 MEDICAL_PROMPT = PROMPTS_BY_CONTEXT["visit_summary"]
 
 MAX_TOKENS_BY_CONTEXT: dict[str, int] = {
-    "confirmation": 24,
+    "confirmation": 48,
+    "assistant": 48,
     "bp": 48,
     "monthsPregnant": 48,
     "followUpDate": 48,
     "symptoms": 96,
     "medicinesGiven": 96,
-    "visit_summary": 256,
+    "visit_summary": 384,
 }
 
 

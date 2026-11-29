@@ -13,13 +13,18 @@ const months: readonly (readonly string[])[] = [
   ['september', 'sep', 'sept', 'सितंबर', 'सितम्बर'], ['october', 'oct', 'अक्टूबर'],
   ['november', 'nov', 'नवंबर', 'नवम्बर'], ['december', 'dec', 'दिसंबर', 'दिसम्बर'],
 ];
-const dayUnits = new Set(['din', 'दिन', 'day', 'days']);
+const dayUnits = new Set(['din', 'दिन', 'day', 'days', 'डेज', 'डे']);
 const weekUnits = new Set(['hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'saptah', 'saptaah', 'सप्ताह', 'week', 'weeks']);
 const monthUnits = new Set(MONTH_UNITS.map((unit) => normalizeText(unit)));
 const afterWords = new Set(['baad', 'बाद', 'later']);
-const nextMarkers = new Set(['agle', 'agale', 'अगले', 'next']);
+const nextMarkers = new Set(['agle', 'agale', 'अगले', 'agali', 'अगली', 'next']);
 const foreignDateMarkers = new Set(['dob', 'lmp', 'delivery', 'जन्म', 'डिलीवरी']);
-const uncertaintyWords = new Set(['nahi', 'nahin', 'नहीं', 'नही', 'not', 'maybe', 'shayad', 'शायद', '?']);
+const uncertaintyWords = new Set(['nahi', 'nahin', 'नहीं', 'नही', 'not', 'maybe', 'shayad', 'शायद', '?', 'ya', 'या', 'or', 'kya', 'क्या']);
+const NON_FOLLOWUP_OPTIONAL = [
+  'लक्षण', 'दिक्कत', 'सूजन', 'बुखार', 'सिरदर्द', 'खून', 'धुंधला',
+  'दवा', 'दवाई', 'गोली', 'टैबलेट', 'आईएफए', 'टीटी',
+  'symptom', 'symptoms', 'swelling', 'fever', 'headache', 'bleeding', 'medicine', 'medicines', 'ifa', 'tt',
+];
 
 type Reading = {
   value: string | null;
@@ -47,8 +52,32 @@ function dateValue(year: number, month: number, day: number): string | null {
 export function parseFollowUp(transcript: string, tokens: readonly Token[], context: ParseContext, targeted = false): ParsedField<string> {
   const anchors = phraseMatches(tokens, FOLLOW_UP_ANCHORS);
   const medicines = phraseMatches(tokens, Object.values(MEDICINE_ALIASES).flat());
+  const nonFollowUpAnchors = phraseMatches(tokens, NON_FOLLOWUP_OPTIONAL);
   const readings: Reading[] = [];
   const inRange = (match: TokenMatch, range: TokenMatch) => match.start >= range.start && match.start < range.end;
+  const isUncertainLocal = (start: number, end: number): boolean => {
+    const bounds = clauseBounds(tokens, start);
+    let localStart = bounds.start;
+    for (let i = nonFollowUpAnchors.length - 1; i >= 0; i -= 1) {
+      const a = nonFollowUpAnchors[i]!;
+      if (a.end <= start && a.start >= bounds.start) {
+        let endClause = a.end;
+        while (endClause < start && !['है', 'हैं', 'था', 'दी', 'दिया', 'ली', 'मिली', 'लगा'].includes(tokens[endClause]?.text ?? '')) endClause += 1;
+        if (endClause < start) endClause += 1;
+        localStart = Math.max(localStart, endClause);
+        break;
+      }
+    }
+    let localEnd = bounds.end;
+    for (const a of nonFollowUpAnchors) {
+      if (a.start >= end && a.start < bounds.end) {
+        localEnd = Math.min(localEnd, a.start);
+        break;
+      }
+    }
+    const words = tokens.slice(localStart, localEnd).map(({ text }) => text);
+    return words.some((word) => uncertaintyWords.has(word)) || tokens[bounds.end]?.text === '?';
+  };
   const hasForeignBefore = (tokenIndex: number): boolean => {
     const bounds = clauseBounds(tokens, tokenIndex, false);
     let precedingForeign = -1;
@@ -86,15 +115,17 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     const isMonth = monthUnits.has(token.text);
     if (!isDay && !isWeek && !isMonth) return;
     const bounds = clauseBounds(tokens, unitIndex);
+    const localConjunct = clauseBounds(tokens, unitIndex, true);
     const hasMed = medicines.some((medicine) => inRange(medicine, bounds));
+    const hasLocalMed = medicines.some((medicine) => inRange(medicine, localConjunct));
+    const hasLocalAnchor = anchors.some((anchor) => inRange(anchor, localConjunct));
     const isNextPhrase = (isWeek || isMonth) && nextMarkers.has(tokens[unitIndex - 1]?.text ?? '');
     if (isNextPhrase) {
       const comeVerb = ['आना', 'aana'].includes(tokens[unitIndex + 1]?.text ?? '') ? 1 : 0;
       const phraseEnd = unitIndex + 1 + comeVerb;
       const wholeClause = unitIndex - 1 === bounds.start && phraseEnd === bounds.end && !hasMed && !hasForeignInClause(bounds);
       if (contextual(unitIndex) || wholeClause) {
-        const words = tokens.slice(bounds.start, bounds.end).map(({ text }) => text);
-        const uncertain = words.some((word) => uncertaintyWords.has(word)) || tokens[bounds.end]?.text === '?';
+        const uncertain = isUncertainLocal(unitIndex - 1, phraseEnd);
         const resolved = isMonth
           ? addCalendarMonths(context.draft.visitDate, 1)
           : addCalendarDays(context.draft.visitDate, 7);
@@ -112,14 +143,17 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     const hasContextualMein = ['mein', 'me', 'में'].includes(next1) && contextual(unitIndex);
     const hasAfter = afterWords.has(next1) || hasKeBaad || hasContextualMein;
     if (!hasAfter && !prefixInterval) return;
-    const suffixTokens = hasKeBaad ? 3 : 2;
-    // A medicine schedule is not a follow-up appointment without an explicit anchor.
+    const baseSuffixTokens = hasKeBaad ? 3 : 2;
+    const trailingComeVerb = ['आना', 'aana'].includes(tokens[unitIndex + baseSuffixTokens]?.text ?? '') ? 1 : 0;
+    const suffixTokens = baseSuffixTokens + trailingComeVerb;
+    // A medicine schedule in the same conjunct requires a local follow-up anchor, not an earlier conjunct's anchor.
+    if (hasLocalMed && !hasLocalAnchor) return;
     if (!contextual(unitIndex) && hasMed) return;
-    // Bare interval shorthand is accepted only as the whole clause. A future medicine,
-    // symptom or unrelated activity is not an appointment without visit context.
+    // Bare interval shorthand is accepted only as the whole clause (including optional trailing "आना").
     if (!contextual(unitIndex) && !prefixWholeAfter && !(count?.start === bounds.start && unitIndex + suffixTokens === bounds.end)) return;
-    const words = tokens.slice(bounds.start, bounds.end).map(({ text }) => text);
-    const uncertain = words.some((word) => uncertaintyWords.has(word)) || tokens[bounds.end]?.text === '?';
+    const rangeStart = (count?.start ?? unitIndex) - (prefixInterval ? 1 : 0);
+    const rangeEnd = unitIndex + (prefixInterval ? 1 : suffixTokens);
+    const uncertain = isUncertainLocal(rangeStart, rangeEnd);
     let value: string | null = null;
     if (count?.value !== null && count?.value !== undefined && Number.isSafeInteger(count.value)) {
       value = isMonth
@@ -128,7 +162,7 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     }
     add(
       uncertain ? null : value,
-      { start: (count?.start ?? unitIndex) - (prefixInterval ? 1 : 0), end: unitIndex + (prefixInterval ? 1 : suffixTokens) },
+      { start: rangeStart, end: rangeEnd },
       !!count?.ambiguous || uncertain,
     );
   });
@@ -145,8 +179,9 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     const clause = clauseBounds(tokens, range.start, true);
     const standaloneIsoClause = range.start === clause.start && range.end === clause.end && !hasForeignBefore(range.start);
     if (!contextual(range.start) && !standaloneIsoClause) continue;
+    const uncertain = isUncertainLocal(range.start, range.end);
     const year = integer(match[1] ?? ''); const month = integer(match[2] ?? ''); const day = integer(match[3] ?? '');
-    add(year !== null && month !== null && day !== null ? dateValue(year, month, day) : null, range, false,
+    add(!uncertain && year !== null && month !== null && day !== null ? dateValue(year, month, day) : null, range, uncertain,
       { field: 'followUpDate', start, end, text: transcript.slice(start, end) });
     explicitSpans.push({ start, end });
   }
@@ -156,9 +191,10 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     if (explicitSpans.some((span) => start < span.end && end > span.start)) continue;
     const range = rangeFromOffsets(start, end);
     if (!contextual(range.start)) continue;
+    const uncertain = isUncertainLocal(range.start, range.end);
     const day = integer(match[1] ?? ''); const month = integer(match[2] ?? ''); const year = integer(match[3] ?? '');
-    const ambiguous = day !== null && month !== null && day <= 12 && month <= 12 && day !== month;
-    add(year !== null && month !== null && day !== null ? dateValue(year, month, day) : null, range, ambiguous,
+    const ambiguous = uncertain || (day !== null && month !== null && day <= 12 && month <= 12 && day !== month);
+    add(!uncertain && year !== null && month !== null && day !== null ? dateValue(year, month, day) : null, range, ambiguous,
       { field: 'followUpDate', start, end, text: transcript.slice(start, end) });
   }
   months.forEach((aliases, monthIndex) => {
@@ -167,6 +203,7 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
       const bounds = clauseBounds(tokens, month.start);
       const day = numberSuffix(tokens, bounds.start, month.start, parseNumberOrOrdinal);
       const year = numberPrefix(tokens, month.end, bounds.end);
+      const uncertain = isUncertainLocal(day?.start ?? month.start, year?.end ?? month.end);
       if (!day) {
         const dayAfter = numberPrefix(tokens, month.end, bounds.end, parseNumberOrOrdinal);
         let yearAfter = dayAfter ? numberPrefix(tokens, dayAfter.end, bounds.end) : null;
@@ -176,26 +213,27 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
             yearAfter = afterComma;
           }
         }
-        add(dayAfter?.value !== null && dayAfter?.value !== undefined && yearAfter?.value !== null && yearAfter?.value !== undefined
+        add(!uncertain && dayAfter?.value !== null && dayAfter?.value !== undefined && yearAfter?.value !== null && yearAfter?.value !== undefined
           ? dateValue(yearAfter.value, monthIndex + 1, dayAfter.value) : null,
-        { start: month.start, end: yearAfter?.end ?? dayAfter?.end ?? month.end }, !!dayAfter?.ambiguous || !!yearAfter?.ambiguous);
+        { start: month.start, end: yearAfter?.end ?? dayAfter?.end ?? month.end }, uncertain || !!dayAfter?.ambiguous || !!yearAfter?.ambiguous);
         continue;
       }
-      add(day?.value !== null && day?.value !== undefined && year?.value !== null && year?.value !== undefined ? dateValue(year.value, monthIndex + 1, day.value) : null,
-        { start: day?.start ?? month.start, end: year?.end ?? month.end }, !!day?.ambiguous || !!year?.ambiguous);
+      add(!uncertain && day?.value !== null && day?.value !== undefined && year?.value !== null && year?.value !== undefined ? dateValue(year.value, monthIndex + 1, day.value) : null,
+        { start: day?.start ?? month.start, end: year?.end ?? month.end }, uncertain || !!day?.ambiguous || !!year?.ambiguous);
     }
   });
 
   tokens.forEach((token, index) => {
     if (token.text === 'tomorrow' && contextual(index)) {
-      const bounds = clauseBounds(tokens, index);
-      const words = tokens.slice(bounds.start, bounds.end).map(({ text }) => text);
-      const uncertain = words.some((word) => uncertaintyWords.has(word)) || tokens[bounds.end]?.text === '?';
+      const uncertain = isUncertainLocal(index, index + 1);
       add(uncertain ? null : addCalendarDays(context.draft.visitDate, 1), { start: index, end: index + 1 }, uncertain);
       return;
     }
     if (!['kal', 'कल', 'parson', 'परसों'].includes(token.text) || !contextual(index)) return;
-    add(null, clauseBounds(tokens, index), true);
+    const spanRange = { start: index, end: index + 1 };
+    const span = evidenceSpan('followUpDate', transcript, tokens, spanRange);
+    if (span && readings.some((r) => r.span.start < span.end && r.span.end > span.start)) return;
+    add(null, spanRange, true);
   });
 
   if (!readings.length) {

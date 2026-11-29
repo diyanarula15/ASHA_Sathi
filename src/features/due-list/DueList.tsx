@@ -429,13 +429,15 @@ export function DueList({
         const matchingVisits = visitsFor(beneficiary);
         const latestVisit = latestFor(matchingVisits);
         const completed = completedIds.has(beneficiary.id);
-        const verified = matchingVisits.some((visit) => visit.verificationStatus === 'verified');
-        const syncStatus = completed && !verified ? latestVisit?.syncStatus : undefined;
+        const latestVerified = latestVisit?.verificationStatus === 'verified';
+        const syncStatus = completed && (!latestVerified || (latestVisit && latestVisit.syncStatus !== 'synced'))
+          ? latestVisit?.syncStatus
+          : undefined;
         return <BeneficiaryCard
           key={beneficiary.id}
           beneficiary={beneficiary}
           completed={completed}
-          verified={verified}
+          verified={latestVerified}
           syncStatus={syncStatus}
           onSelect={onSelect}
         />;

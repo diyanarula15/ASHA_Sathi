@@ -2,6 +2,7 @@ import { getRecordFingerprint } from '../../domain/confirmation';
 import { isISODate, isUTCInstant } from '../../domain/date';
 import { MEDICINE_CODES, REQUIRED_FIELD_ORDER, SYMPTOMS, type ClinicalField } from '../../domain/engineContracts';
 import { summarizeFindings } from '../../domain/findings';
+import { followUpTaskId } from '../../domain/followUpPlanner';
 import { evaluateProvisionalReview } from '../../domain/rules';
 import type {
   Beneficiary, CorrectionDraftMeta, CorrectionField, CorrectionRequest, FieldResolution,
@@ -150,7 +151,7 @@ function isFollowUpDraftLink(value: unknown): value is FollowUpDraftLink {
     && positiveInteger(value.sourceRevision) && isISODate(value.dueDate);
 }
 
-function isWorkingDraft(value: unknown): value is PersistedWorkingDraft {
+export function isWorkingDraft(value: unknown): value is PersistedWorkingDraft {
   const baseKeys = ['visit', 'transcriptInput', 'submittedTranscript', 'inputMode', 'step', 'updatedAt'];
   const allowedKeys = [...baseKeys, 'correction', 'followUpTask'];
   if (!hasKeySet(value, allowedKeys, baseKeys)) return false;
@@ -217,7 +218,7 @@ function isCorrectionRequest(value: unknown): value is CorrectionRequest {
 function isRevisionLink(value: unknown): value is RevisionLink {
   if (!hasKeys(value, ['visitId', 'revision', 'previousRevision', 'correctionRequestId', 'revisedAt', 'resolutions'])) return false;
   return nonemptyString(value.visitId) && positiveInteger(value.revision) && positiveInteger(value.previousRevision)
-    && value.revision > value.previousRevision && nonemptyString(value.correctionRequestId)
+    && value.revision === value.previousRevision + 1 && nonemptyString(value.correctionRequestId)
     && isUTCInstant(value.revisedAt) && Array.isArray(value.resolutions) && value.resolutions.length > 0
     && value.resolutions.every(isFieldResolution);
 }
@@ -290,7 +291,7 @@ export function sameEncounterIdentity(left: Visit, right: Visit): boolean {
     && left.ancStage === right.ancStage && left.visitDate === right.visitDate && left.createdAt === right.createdAt;
 }
 
-function sameSyncedVisit(left: Visit, right: Visit): boolean {
+export function sameSyncedVisit(left: Visit, right: Visit): boolean {
   return sameImmutableVisit(left, right) && left.syncStatus === right.syncStatus && left.syncedAt === right.syncedAt
     && left.verificationStatus === right.verificationStatus && left.verifiedAt === right.verifiedAt
     && left.verifiedRevision === right.verifiedRevision;
@@ -382,10 +383,12 @@ export function isCanonicalPersistedSnapshot(value: unknown): value is Required<
 
   // Validate correctionRequests invariants
   const requestIds = new Set<string>();
+  const requestById = new Map<string, CorrectionRequest>();
   const openByVisit = new Map<string, CorrectionRequest>();
   for (const req of correctionRequests) {
     if (requestIds.has(req.id)) return false;
     requestIds.add(req.id);
+    requestById.set(req.id, req);
     if (req.status !== 'resolved_after_sync') {
       if (openByVisit.has(req.visitId)) return false;
       openByVisit.set(req.visitId, req);
@@ -393,27 +396,52 @@ export function isCanonicalPersistedSnapshot(value: unknown): value is Required<
     const current = saved.get(req.visitId);
     const rem = remote.get(req.visitId);
     if (!current || !rem) return false;
+    if (req.status !== 'resolved_after_sync' && (rem.verificationStatus === 'verified' || current.verificationStatus === 'verified')) {
+      return false;
+    }
     if (req.status === 'requested') {
-      if (rem.revision !== req.targetRevision || current.revision !== req.targetRevision) return false;
+      if (rem.revision !== req.targetRevision || current.revision !== req.targetRevision
+        || getVerificationFingerprint(rem) !== req.targetFingerprint) return false;
     } else if (req.status === 'resubmitted_locally') {
-      if (rem.revision !== req.targetRevision || current.revision !== req.replacementRevision) return false;
+      if (rem.revision !== req.targetRevision || current.revision !== req.replacementRevision
+        || getVerificationFingerprint(rem) !== req.targetFingerprint) return false;
     } else if (req.status === 'resolved_after_sync') {
       if (rem.revision < (req.replacementRevision ?? 0) || current.revision < (req.replacementRevision ?? 0)) return false;
     }
   }
 
   // Validate revisionLinks
+  const seenLinkRevs = new Set<string>();
+  const seenLinkRequests = new Set<string>();
   for (const link of revisionLinks) {
-    if (!requestIds.has(link.correctionRequestId)) return false;
+    const req = requestById.get(link.correctionRequestId);
+    if (!req || req.visitId !== link.visitId || req.targetRevision !== link.previousRevision
+      || (req.replacementRevision !== null && req.replacementRevision !== link.revision)
+      || req.status === 'requested') return false;
+    const revKey = `${link.visitId}:${link.revision}`;
+    if (seenLinkRevs.has(revKey) || seenLinkRequests.has(link.correctionRequestId)) return false;
+    seenLinkRevs.add(revKey);
+    seenLinkRequests.add(link.correctionRequestId);
     if (!historyMap.has(`${link.visitId}:${link.previousRevision}`)) return false;
-    const existsAtRev = saved.get(link.visitId)?.revision === link.revision || historyMap.has(`${link.visitId}:${link.revision}`);
+    const existsAtRev = saved.get(link.visitId)?.revision === link.revision || historyMap.has(revKey);
     if (!existsAtRev) return false;
+  }
+
+  // Ensure intermediate revisions exist in revisionHistory when revision > 1
+  for (const visit of saved.values()) {
+    for (let r = 1; r < visit.revision; r += 1) {
+      if (!historyMap.has(`${visit.id}:${r}`)) return false;
+    }
   }
 
   // Validate local/remote/outbox projection consistency
   for (const copy of remote.values()) {
     const local = saved.get(copy.id);
     if (!local || local.revision < copy.revision || !sameEncounterIdentity(local, copy)) return false;
+    if (copy.revision < local.revision) {
+      const archived = historyMap.get(`${copy.id}:${copy.revision}`);
+      if (!archived || !sameImmutableVisit(copy, archived)) return false;
+    }
   }
   for (const visit of saved.values()) {
     if (!belongsToPatient(visit)) return false;
@@ -461,12 +489,20 @@ export function isCanonicalPersistedSnapshot(value: unknown): value is Required<
 
   // Validate followUpCompletions
   const completionTasks = new Set<string>();
+  const completionSources = new Set<string>();
   for (const comp of followUpCompletions) {
-    if (completionTasks.has(comp.taskId)) return false;
+    if (comp.taskId !== followUpTaskId(comp.sourceVisitId)) return false;
+    if (completionTasks.has(comp.taskId) || completionSources.has(comp.sourceVisitId)) return false;
     completionTasks.add(comp.taskId);
+    completionSources.add(comp.sourceVisitId);
     const src = saved.get(comp.sourceVisitId);
     const by = saved.get(comp.completedByVisitId);
     if (!src || !by || src.beneficiaryId !== by.beneficiaryId) return false;
+    if (comp.sourceRevisionAtCompletion > src.revision) return false;
+    const targetRevVisit = src.revision === comp.sourceRevisionAtCompletion
+      ? src
+      : historyMap.get(`${comp.sourceVisitId}:${comp.sourceRevisionAtCompletion}`);
+    if (!targetRevVisit) return false;
   }
 
   // Validate vocabulary beneficiary targets reference known patients

@@ -1,0 +1,17 @@
+ASHA Sathi Local Speech Service — Third-Party Licenses & Model Attribution
+
+1. faster-whisper
+   - Purpose: Local CTranslate2-backed Whisper inference wrapper used in server/speech.
+   - License: MIT License
+
+2. CTranslate2
+   - Purpose: Fast C++ inference engine (CPU int8 execution) used by faster-whisper.
+   - License: MIT License
+
+3. IndicWhisper / AI4Bharat Hindi Whisper-small (`hindi-small-ct2`)
+   - Source: AI4Bharat / Vasista / IIT Madras IndicWhisper (`vasista22/whisper-hindi-small`) converted locally to CTranslate2 int8 format (`server/speech/models/hindi-small-ct2`).
+   - Upstream Model License: MIT License
+
+4. FastAPI / Starlette / Uvicorn / SoundFile / NumPy
+   - Purpose: Local HTTP speech transcription API server and audio decoding.
+   - Licenses: MIT / BSD-3-Clause

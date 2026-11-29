@@ -9,6 +9,11 @@ CLAUDE.md
 qa
 design
 docs
+0[1-5]_*.md
+report.md
+REPORT.md
+*-report.md
+*_REPORT.md
 node_modules
 dist
 coverage

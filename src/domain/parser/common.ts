@@ -38,6 +38,7 @@ export function phraseMatches(tokens: readonly Token[], aliases: readonly string
 type PhraseIndex = Map<string, (readonly string[])[]>;
 const aliasCacheByRef = new WeakMap<readonly string[], PhraseIndex>();
 const aliasCacheByKey = new Map<string, PhraseIndex>();
+const MAX_ALIAS_KEY_CACHE = 64;
 
 function getPhraseIndex(aliases: readonly string[]): PhraseIndex {
   const cachedByRef = aliasCacheByRef.get(aliases);
@@ -57,6 +58,10 @@ function getPhraseIndex(aliases: readonly string[]): PhraseIndex {
     else index.set(first, [parts]);
   }
   aliasCacheByRef.set(aliases, index);
+  if (aliasCacheByKey.size >= MAX_ALIAS_KEY_CACHE) {
+    const oldest = aliasCacheByKey.keys().next().value;
+    if (oldest !== undefined) aliasCacheByKey.delete(oldest);
+  }
   aliasCacheByKey.set(key, index);
   return index;
 }
@@ -148,55 +153,86 @@ const orphanCopulas = new Set(['hai', 'hain', 'है', 'हैं', 'tha', 'thi
 const orphanConjunctions = new Set(['aur', 'और', 'and', 'tatha', 'तथा', 'lekin', 'लेकिन', 'but', 'ya', 'या', 'or']);
 const orphanPunctuation = new Set([',', ';', '.', '।', ':']);
 
-/** Only understood token spans are removed; unknown in-clause words/doses remain. */
+/** Only understood token spans are removed; unknown in-clause words/doses remain (linear O(N) pass). */
 export function residualNotes(transcript: string, tokens: readonly Token[], consumed: ReadonlySet<number>): string {
   const effective = new Set(consumed);
-  if (consumed.size > 0) {
+  const count = tokens.length;
+  if (consumed.size > 0 && count > 0) {
     // Drop copulas only inside clauses that had consumed tokens and no remaining content words.
-    for (let index = 0; index < tokens.length; index += 1) {
-      if (effective.has(index) || !orphanCopulas.has(tokens[index]!.text)) continue;
-      let start = index;
-      while (start > 0 && !sentenceBreaks.has(tokens[start - 1]!.text) && !orphanConjunctions.has(tokens[start - 1]!.text)) start -= 1;
-      let end = index + 1;
-      while (end < tokens.length && !sentenceBreaks.has(tokens[end]!.text) && !orphanConjunctions.has(tokens[end]!.text)) end += 1;
+    let index = 0;
+    while (index < count) {
+      const text = tokens[index]!.text;
+      if (sentenceBreaks.has(text) || orphanConjunctions.has(text)) {
+        index += 1;
+        continue;
+      }
+      const start = index;
       let hadConsumed = false;
       let hasContent = false;
-      for (let cursor = start; cursor < end; cursor += 1) {
-        if (consumed.has(cursor)) { hadConsumed = true; continue; }
-        const word = tokens[cursor]!.text;
-        if (!orphanPunctuation.has(word) && !orphanCopulas.has(word) && !orphanConjunctions.has(word)) {
-          hasContent = true;
-          break;
+      while (index < count) {
+        const word = tokens[index]!.text;
+        if (sentenceBreaks.has(word) || orphanConjunctions.has(word)) break;
+        if (consumed.has(index)) hadConsumed = true;
+        else if (!orphanPunctuation.has(word) && !orphanCopulas.has(word)) hasContent = true;
+        index += 1;
+      }
+      if (hadConsumed && !hasContent) {
+        for (let cursor = start; cursor < index; cursor += 1) {
+          if (!effective.has(cursor) && orphanCopulas.has(tokens[cursor]!.text)) effective.add(cursor);
         }
       }
-      if (hadConsumed && !hasContent) effective.add(index);
     }
 
-    // Drop conjunctions orphaned on either side solely because adjacent tokens were consumed.
-    for (let index = 0; index < tokens.length; index += 1) {
-      if (effective.has(index) || !orphanConjunctions.has(tokens[index]!.text)) continue;
-      let leftHasContent = false;
-      for (let cursor = index - 1; cursor >= 0 && !sentenceBreaks.has(tokens[cursor]!.text); cursor -= 1) {
-        if (!effective.has(cursor) && !orphanConjunctions.has(tokens[cursor]!.text)) { leftHasContent = true; break; }
+    // Drop conjunctions orphaned on either side solely because adjacent tokens were consumed (O(N) precomputation).
+    const leftHasContentArr = new Uint8Array(count);
+    const leftHitConsumedArr = new Uint8Array(count);
+    let runHasContent = false;
+    let runHitConsumed = false;
+    let onlyPunctOrConjSinceConsumed = false;
+    for (let cursor = 0; cursor < count; cursor += 1) {
+      leftHasContentArr[cursor] = runHasContent ? 1 : 0;
+      leftHitConsumedArr[cursor] = runHitConsumed && onlyPunctOrConjSinceConsumed ? 1 : 0;
+      const word = tokens[cursor]!.text;
+      if (sentenceBreaks.has(word)) {
+        runHasContent = false;
+      } else if (!effective.has(cursor) && !orphanConjunctions.has(word)) {
+        runHasContent = true;
       }
-      let leftHitConsumed = false;
-      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-        if (effective.has(cursor)) { leftHitConsumed = true; break; }
-        const word = tokens[cursor]!.text;
-        if (!orphanPunctuation.has(word) && !orphanConjunctions.has(word)) break;
+      if (effective.has(cursor)) {
+        runHitConsumed = true;
+        onlyPunctOrConjSinceConsumed = true;
+      } else if (!orphanPunctuation.has(word) && !orphanConjunctions.has(word)) {
+        onlyPunctOrConjSinceConsumed = false;
       }
-      let rightHasContent = false;
-      for (let cursor = index + 1; cursor < tokens.length && !sentenceBreaks.has(tokens[cursor]!.text); cursor += 1) {
-        if (!effective.has(cursor) && !orphanConjunctions.has(tokens[cursor]!.text)) { rightHasContent = true; break; }
+    }
+
+    const rightHasContentArr = new Uint8Array(count);
+    const rightHitConsumedArr = new Uint8Array(count);
+    runHasContent = false;
+    runHitConsumed = false;
+    onlyPunctOrConjSinceConsumed = false;
+    for (let cursor = count - 1; cursor >= 0; cursor -= 1) {
+      rightHasContentArr[cursor] = runHasContent ? 1 : 0;
+      rightHitConsumedArr[cursor] = runHitConsumed && onlyPunctOrConjSinceConsumed ? 1 : 0;
+      const word = tokens[cursor]!.text;
+      if (sentenceBreaks.has(word)) {
+        runHasContent = false;
+      } else if (!effective.has(cursor) && !orphanConjunctions.has(word)) {
+        runHasContent = true;
       }
-      let rightHitConsumed = false;
-      for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
-        if (effective.has(cursor)) { rightHitConsumed = true; break; }
-        const word = tokens[cursor]!.text;
-        if (!orphanPunctuation.has(word) && !orphanConjunctions.has(word)) break;
+      if (effective.has(cursor)) {
+        runHitConsumed = true;
+        onlyPunctOrConjSinceConsumed = true;
+      } else if (!orphanPunctuation.has(word) && !orphanConjunctions.has(word)) {
+        onlyPunctOrConjSinceConsumed = false;
       }
-      if ((!leftHasContent && leftHitConsumed) || (!rightHasContent && rightHitConsumed)) {
-        effective.add(index);
+    }
+
+    for (let cursor = 0; cursor < count; cursor += 1) {
+      if (effective.has(cursor) || !orphanConjunctions.has(tokens[cursor]!.text)) continue;
+      if ((leftHasContentArr[cursor] === 0 && leftHitConsumedArr[cursor] === 1)
+        || (rightHasContentArr[cursor] === 0 && rightHitConsumedArr[cursor] === 1)) {
+        effective.add(cursor);
       }
     }
   }

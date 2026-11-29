@@ -91,6 +91,9 @@ export function validateOptionalFindings(field: 'symptoms' | 'medicinesGiven', v
     }
   }
   if (errors.length === 0) {
+    const hasSentinelAbsent = (findings as ReportedFinding[]).some(({ concept, status }) => concept === sentinel && status === 'absent');
+    const hasConceptPresent = (findings as ReportedFinding[]).some(({ concept, status }) => concept !== sentinel && status === 'present');
+    if (hasSentinelAbsent && hasConceptPresent) errors.push('FINDINGS_CONTRADICTORY');
     const expected = summarizeFindings(findings as ReportedFinding[]).value;
     if (JSON.stringify(value) !== JSON.stringify(expected)) errors.push('FINDINGS_VALUE_MISMATCH');
   }

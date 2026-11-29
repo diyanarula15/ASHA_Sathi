@@ -18,12 +18,21 @@ const cues = (phrases: readonly string[]): readonly (readonly string[])[] =>
 const wordSet = (list: readonly string[]): ReadonlySet<string> =>
   new Set(list.map((word) => normalizeTranscript(word).text));
 
-const NEGATIVE = wordSet(['nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना']);
+const NEGATIVE = wordSet([
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना', 'without', 'denied',
+  'मना', 'mana', 'बंद', 'band', 'छोड़', 'chhod', 'रोक', 'rok', 'इनकार', 'inkar',
+  'refused', 'refuse', 'stopped', 'stop', 'discontinued',
+  'ठीक', 'thik', 'theek', 'उतर', 'utar', 'रुक', 'ruk', 'खत्म', 'khatm', 'khatam',
+]);
+const REFUSAL_OR_STOP = wordSet([
+  'मना', 'mana', 'बंद', 'band', 'छोड़', 'chhod', 'रोक', 'rok', 'इनकार', 'inkar',
+  'refused', 'refuse', 'stopped', 'stop', 'discontinued',
+]);
 const COPULA_PHRASES = ['hai', 'hain', 'है', 'हैं', 'is'];
 const COPULA = wordSet(COPULA_PHRASES);
 /** Administration verbs. One list feeds both the classifier cues and consumption. */
 const ADMIN_PHRASES = [
-  'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'administered',
+  'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'givan', 'गिवन', 'administered',
   'दिया गया', 'दी गई', 'दिए गए', 'diya gaya',
   'लगाया', 'लगाई', 'लगायी', 'लगा', 'लगी', 'लगे', 'lagaya', 'lagayi', 'lagai', 'laga', 'lagi', 'lage', 'lag gaya',
   'लगवाया', 'लगवाई', 'लगवायी', 'lagwaya', 'lagwayi',
@@ -33,10 +42,11 @@ const ADMIN_PHRASES = [
 ];
 const ADMIN_CUES = cues(ADMIN_PHRASES);
 const GIVING_GLUE = wordSet(['de', 'दे']);
-/** Future auxiliaries of a passive ("... jayega"); they follow a participle such as "lagaya". */
+/** Future auxiliaries of a passive ("... jayega", "... jana hai"); they follow a participle such as "lagaya"/"diya". */
 const FUTURE_AUX_CUES = cues([
   'jayega', 'jaayega', 'jaega', 'jayegi', 'jaayegi', 'jaegi', 'jayenge', 'jaayenge',
   'जाएगा', 'जायेगा', 'जाएगी', 'जायेंगे', 'जाएंगे',
+  'जाना है', 'जाना', 'जा सकता', 'जाना चाहिए', 'jana hai', 'jana',
 ]);
 /** Infinitive or future plan verbs; "kal" alone is yesterday and never a plan. */
 const PLAN_VERB_CUES = cues(['dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे', 'planned', 'planning', 'plan', 'will', 'prescribed']);
@@ -55,13 +65,16 @@ const UNCERTAIN = cues([
   'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
   'pata nahi', 'pata nahin', 'पता',
 ]);
-const HISTORY = cues(['pehle', 'पहले', 'pichhle', 'पिछले']);
-const PAST_COPULA = cues(['tha', 'thi', 'था', 'थी', 'was']);
+const HISTORY = cues(['pehle', 'पहले', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous']);
+const PAST_COPULA = cues(['tha', 'thi', 'the', 'था', 'थी', 'थे', 'was', 'were', 'had']);
 const CURRENT = cues(['ab bhi', 'abhi bhi', 'अब भी', 'अभी भी', 'still']);
 const CONDITIONAL = cues([
-  'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'hone par', 'hone pe', 'होने पर', 'होने पे',
+  'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if',
+  'hone par', 'hone pe', 'होने पर', 'होने पे',
+  'aane par', 'aane pe', 'आने पर', 'आने पे',
   'ho to', 'ho toh', 'हो तो', 'ho jaye to', 'jab', 'जब', 'when',
 ]);
+const ALTERNATIVE_MULTI = cues(['दोनों में से एक', 'किसी एक', 'one of them', 'either one']);
 const INSTRUCTION = cues(['batana', 'batayen', 'bataye', 'बताना', 'बताएं', 'बताएँ', 'dikhana', 'दिखाना', 'dhyan rakhna', 'सलाह', 'salah', 'advice', 'advised', 'recommended']);
 const DISCUSSION = cues(['baat', 'बात', 'baare', 'bare', 'बारे', 'samjhaya', 'समझाया', 'jaankari', 'जानकारी', 'discussed', 'discuss', 'zikr', 'जिक्र', 'ज़िक्र']);
 /** Clause-interrupting cues: a predicate before one of these closes the fact it states. */
@@ -69,10 +82,21 @@ const INTERRUPTING = [...CONDITIONAL, ...INSTRUCTION, ...DISCUSSION].sort((a, b)
 
 /** Words that may precede a mention inside the same clause and belong to its scope. */
 const QUALIFIER = wordSet([
-  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना',
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना', 'without', 'denied',
   'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
   'kya', 'क्या', 'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'jab', 'जब', 'when',
-  'pehle', 'पहले', 'pichhle', 'पिछले', 'ab', 'abhi', 'bhi', 'अब', 'भी', 'still',
+  'pehle', 'पहले', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous',
+  'was', 'were', 'had',
+  'ab', 'abhi', 'bhi', 'अब', 'अभी', 'भी', 'still',
+]);
+const QUALIFIER_BRIDGES = wordSet([
+  'तो', 'ही', 'भी', 'bhi', 'है', 'हैं', 'महीने', 'महीना', 'बार', 'मुलाकात', 'में', 'की', 'का', 'के', 'to', 'hi', 'in', 'visit',
+  'हल्का', 'हल्की', 'हल्के', 'थोड़ा', 'थोड़ी', 'mild', 'slight',
+]);
+const QUALIFIER_ANCHORS = wordSet([
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना', 'without', 'denied',
+  'pehle', 'पहले', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous',
+  'shayad', 'शायद', 'maybe', 'agar', 'अगर', 'yadi', 'यदि', 'if', 'ab', 'abhi', 'अब', 'अभी',
 ]);
 
 const GENERAL_SYMPTOM_ABSENCE = [
@@ -156,10 +180,27 @@ function coveredIndexes(words: readonly string[], from: number, to: number, list
   return covered;
 }
 
-/** Walks back over qualifiers only, never past the clause floor or a non-qualifier word. */
+/** Walks back over qualifiers (and short bridge tokens immediately preceding negation/history anchors). */
 function walkBack(tokens: readonly Token[], index: number, floor: number): number {
   let start = index;
-  while (start > floor && QUALIFIER.has(tokens[start - 1]!.text)) start -= 1;
+  while (start > floor) {
+    if (QUALIFIER.has(tokens[start - 1]!.text)) {
+      start -= 1;
+      continue;
+    }
+    // Step back over up to 2 bridge tokens ("तो", "ही", "है", "महीने", "बार") strictly when anchored by a qualifier leftwards.
+    let probe = start - 1;
+    let steps = 0;
+    while (probe >= floor && steps < 3 && QUALIFIER_BRIDGES.has(tokens[probe]!.text)) {
+      probe -= 1;
+      steps += 1;
+    }
+    if (steps > 0 && probe >= floor && QUALIFIER_ANCHORS.has(tokens[probe]!.text)) {
+      start = probe;
+      continue;
+    }
+    break;
+  }
   return start;
 }
 
@@ -279,33 +320,46 @@ function classify(tokens: readonly Token[], unit: Unit, medicine: boolean): Outc
   const segment = tokens.slice(unit.range.start, unit.range.end).map(({ text }) => text);
   const has = (list: readonly (readonly string[])[]) => containsCue(segment, list);
   const attachedQuestion = tokens[unit.range.start - 1]?.text === '?' || tokens[unit.range.end]?.text === '?';
-  if (attachedQuestion || has(QUESTION)) return { status: 'ambiguous', context: 'question' };
+  const commaAfterWords = tokens[unit.range.end]?.text === ','
+    ? tokens.slice(unit.range.end + 1, Math.min(tokens.length, unit.range.end + 5)).map(({ text }) => text)
+    : [];
+  const commaTagQuestion = commaAfterWords.length > 0 && cueEndAt(commaAfterWords, 0, QUESTION) !== null;
+  if (attachedQuestion || commaTagQuestion || has(QUESTION)) return { status: 'ambiguous', context: 'question' };
   if (has(UNCERTAIN)) return { status: 'ambiguous', context: 'uncertain' };
-  // A participle directly followed by a future auxiliary ("lagaya jayega") is one planned
-  // passive predicate, not a completed administration.
+  const whisperDidiAdmin = medicine && tokens[unit.members[unit.members.length - 1]!.end]?.text === 'दीदी';
+  // A participle directly followed by a future auxiliary ("lagaya jayega", "diya jana hai") is a planned passive.
   const completedAdmin = segment.some((_, index) => {
     const end = cueEndAt(segment, index, ADMIN_CUES);
     const englishFuture = segment[index - 1] === 'will' || (segment[index - 1] === 'be' && segment[index - 2] === 'will');
     return end !== null && !englishFuture && cueEndAt(segment, end, FUTURE_AUX_CUES) === null;
-  });
-  // Completed past-tense medicine administration ("IFA diya tha") is reported unless explicitly historical ("pehle ...").
-  const historical = has(HISTORY) || (has(PAST_COPULA) && !(medicine && completedAdmin));
+  }) || whisperDidiAdmin;
+  // Explicit refusal or stop ("मना कर दिया", "बंद कर दी") overrides administration verbs ("दिया"/"दी") cleanly.
+  const explicitRefusalStop = segment.some((word) => REFUSAL_OR_STOP.has(word));
+  // Explicit historical markers ("पिछले महीने", "पिछली बार", "पहले") always win; past copula alone yields on completed medicine admin.
+  const historical = has(HISTORY) || (has(PAST_COPULA) && !(medicine && completedAdmin && !explicitRefusalStop));
   if (historical && !has(CURRENT)) return { status: 'ambiguous', context: 'historical' };
-  if (unit.alternative || segment.some((word) => ALTERNATIVES.has(word)) || ALTERNATIVES.has(tokens[unit.range.start - 1]?.text ?? '')) {
+  if (unit.alternative || has(ALTERNATIVE_MULTI) || segment.some((word) => ALTERNATIVES.has(word)) || ALTERNATIVES.has(tokens[unit.range.start - 1]?.text ?? '')) {
     return { status: 'ambiguous', context: 'alternative' };
   }
-  if (has(CONDITIONAL)) return { status: 'not_reported', context: 'conditional' };
+  const PREFIX_CONDITIONAL = cues([
+    'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'hone par', 'hone pe', 'होने पर', 'होने पे', 'aane par', 'aane pe', 'आने पर', 'आने पे', 'ho to', 'ho toh', 'हो तो',
+  ]);
+  const punctFloor = clauseBounds(tokens, unit.range.start, false).start;
+  const prefixWindow = tokens.slice(Math.max(punctFloor, unit.prefixStart - 4), unit.prefixStart).map(({ text }) => text);
+  const trailingPrefixConditional = containsCue(prefixWindow, PREFIX_CONDITIONAL)
+    && !prefixWindow.some((word) => word === '.' || word === '।');
+  if (has(CONDITIONAL) || trailingPrefixConditional) return { status: 'not_reported', context: 'conditional' };
   if (has(INSTRUCTION)) return { status: 'not_reported', context: 'instruction' };
   if (has(DISCUSSION)) return { status: 'not_reported', context: 'discussion' };
-  if (medicine && completedAdmin && has(FUTURE_CUES)) return { status: 'ambiguous', context: 'contradictory' };
-  if (medicine && has(FUTURE_CUES)) return { status: 'not_reported', context: 'planned' };
-  if (medicine && !unit.general && !completedAdmin && !has(ADMIN_CUES)) {
+  if (medicine && completedAdmin && !explicitRefusalStop && has(FUTURE_CUES)) return { status: 'ambiguous', context: 'contradictory' };
+  if (medicine && has(FUTURE_CUES) && !explicitRefusalStop) return { status: 'not_reported', context: 'planned' };
+  if (medicine && !unit.general && !completedAdmin && !has(ADMIN_CUES) && !explicitRefusalStop) {
     // "IFA diya aur TT bhi": "also" after a coordinator cannot be attributed to a verb-less medicine.
     const afterCoordinator = COORDINATORS.has(tokens[unit.prefixStart - 1]?.text ?? '');
     if (afterCoordinator && segment.some((word) => BHI.has(word))) return { status: 'ambiguous', context: 'uncertain' };
     return { status: 'not_reported', context: 'unspecified' };
   }
-  const negated = unit.general || segment.some((word) => NEGATIVE.has(word));
+  const negated = unit.general || explicitRefusalStop || segment.some((word) => NEGATIVE.has(word));
   return negated ? { status: 'absent', context: 'negated' } : { status: 'present', context: 'reported' };
 }
 

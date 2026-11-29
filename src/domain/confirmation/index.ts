@@ -468,10 +468,20 @@ function mergeOptionalTargetCandidate<K extends ClinicalField>(
 ): Field<ClinicalValues[K]> {
   if (!isOptionalField(field)) return candidate;
   const current = state.visit[field] as Field<ClinicalValues[K]>;
+  const sentinel = GENERAL_ABSENCE_SENTINEL[field];
   // An answer that reports nothing about this field must not erase findings already reported.
   if (current.findings?.length && !candidate.findings?.length) return { ...current, confirmedVersion: null, confirmedAt: null };
   if (!current.findings?.length || !candidate.findings?.length) return candidate;
-  const findings = mergeFindings([...current.findings, ...candidate.findings]);
+  const candidateSentinelAbsent = candidate.findings.every(({ concept, status }) => concept === sentinel && status === 'absent');
+  if (candidateSentinelAbsent) {
+    // Explicit "कोई लक्षण नहीं" / "कोई दवा नहीं दी" replaces prior present/absent optional findings.
+    return candidate;
+  }
+  const candidateHasSpecific = candidate.findings.some(({ concept }) => concept !== sentinel);
+  const filteredCurrent = candidateHasSpecific
+    ? current.findings.filter(({ concept, status }) => !(concept === sentinel && status === 'absent'))
+    : current.findings;
+  const findings = mergeFindings([...filteredCurrent, ...candidate.findings]);
   const summary = summarizeFindings(findings);
   return {
     value: summary.value as Field<ClinicalValues[K]>['value'],
@@ -504,6 +514,7 @@ export function updateNotes(state: EngineState, notes: string, transcript = stat
 }
 
 export function interpretConfirmationResponse(text: string): 'yes' | 'no' | 'ambiguous' | 'none' {
+  if (/[?？]\s*$/u.test(text.trim())) return 'none';
   const response = normalizeText(text).replace(/[.,!?।]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!response) return 'none';
   const yes = /(?:^|\s)(?:haan|han|ha|हाँ|हां|yes|sahi|सही|theek|thik|ठीक|correct|ok|okay)(?:\s|$)/u.test(response);
@@ -511,7 +522,10 @@ export function interpretConfirmationResponse(text: string): 'yes' | 'no' | 'amb
   if (yes && no) return 'ambiguous';
   const acceptedYes = [
     'haan', 'han', 'ha', 'हाँ', 'हां', 'yes', 'ji', 'जी',
+    'haan haan', 'हाँ हाँ', 'हां हां', 'han han',
     'ji haan', 'ji han', 'जी हाँ', 'जी हां', 'haan ji', 'han ji', 'हाँ जी', 'हां जी',
+    'ji haan sahi hai', 'ji han sahi hai', 'जी हाँ सही है', 'जी हां सही है',
+    'ji sahi hai', 'जी सही है', 'ji theek hai', 'जी ठीक है',
     'haan sahi hai', 'हाँ सही है', 'हां सही है', 'sahi hai', 'सही है',
     'theek hai', 'thik hai', 'ठीक है', 'haan theek hai', 'हाँ ठीक है', 'हां ठीक है',
     'correct', 'ok', 'okay', 'बिल्कुल सही', 'bilkul sahi',
@@ -750,6 +764,15 @@ export function resolveOptionalFinding(state: EngineState, request: OptionalFind
   }
   if (!SOURCES.includes(request.source)) return rejected('SOURCE_INVALID');
   if (request.resolution === 'present' && request.concept === GENERAL_ABSENCE_SENTINEL[request.field]) {
+    return rejected('RESOLUTION_INVALID');
+  }
+  const sentinel = GENERAL_ABSENCE_SENTINEL[request.field];
+  if (request.concept === sentinel && request.resolution === 'absent'
+    && field.findings.some(({ concept, status }) => concept !== sentinel && status === 'present')) {
+    return rejected('RESOLUTION_INVALID');
+  }
+  if (request.concept !== sentinel && request.resolution === 'present'
+    && field.findings.some(({ concept, status }) => concept === sentinel && status === 'absent')) {
     return rejected('RESOLUTION_INVALID');
   }
 

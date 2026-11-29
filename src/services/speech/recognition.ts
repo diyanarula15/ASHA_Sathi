@@ -291,7 +291,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     }, remaining);
   }
 
-  /** Graceful stop: no restart, accept final results for stopGraceMs, then complete. */
+  /** Graceful stop: no new runs start once stopping; wait up to stopGraceMs for late finals. */
   function requestStop(s: Session, reason: RecordingEndReason): void {
     if (active !== s || s.status === 'stopping') return;
     s.status = 'stopping';
@@ -387,7 +387,6 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       if (!isCurrentRun(s, run)) return;
       diagnostic('onresult', { run: run.id });
       let appendedFinal = false;
-      let clearedByEmptyFinal = false;
       const results = event.results;
       for (let index = 0; index < results.length; index += 1) {
         const result = results[index];
@@ -404,7 +403,6 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
             s.alternatives.push({ run: run.id, resultIndex: index, texts });
             if (s.alternatives.length > 100) s.alternatives.shift();
           }
-          if (!text && run.pendingInterim.has(index)) clearedByEmptyFinal = true;
           run.pendingInterim.delete(index);
         } else if (text) {
           run.pendingInterim.set(index, text);
@@ -413,7 +411,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
         }
       }
       const interimText = [...run.pendingInterim.values()].join(' ');
-      if (appendedFinal || (interimText !== s.interimText && !(clearedByEmptyFinal && interimText === ''))) {
+      if (appendedFinal || (interimText !== s.interimText && interimText !== '')) {
         run.hadResult = true;
         s.browserNoSpeechEnds = 0;
         markSpeech(s);

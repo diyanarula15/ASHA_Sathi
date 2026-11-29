@@ -42,7 +42,7 @@
 .anm-check-item { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; border-radius: var(--radius-control); background: var(--color-raised); cursor: pointer; }
 .anm-check-item input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--color-accent); }
 .anm-reason-field { display: grid; gap: 6px; }
-.anm-reason-field textarea { min-height: 112px; width: 100%; padding: 12px; border: 0; box-shadow: inset 0 0 0 1px var(--color-border); border-radius: 16px; background: var(--color-canvas); color: var(--color-ink); font: inherit; }
+.anm-reason-field textarea { min-height: 112px; width: 100%; padding: 12px; border: 0; box-shadow: inset 0 0 0 1px var(--color-control-border); border-radius: 16px; background: var(--color-canvas); color: var(--color-ink); font: inherit; }
 .anm-reason-field textarea:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--color-accent); }
 .anm-form-error { padding: 10px 12px; border-radius: var(--radius-control); color: var(--color-coral); background: var(--color-coral-soft); font-weight: 650; }
 .anm-form-actions { display: grid; gap: 10px; }

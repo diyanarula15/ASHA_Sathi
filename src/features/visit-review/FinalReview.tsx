@@ -87,7 +87,10 @@ export function FinalReview({ snapshot, controller, durable = false, savedVisits
   const { context, engine, beneficiary, eligibility, error, phase, review, correctionMeta, staleFollowUpRecovery } = snapshot;
   if (!context || !engine || !beneficiary) return null;
   const memory = savedVisits
-    ? selectPatientMemory(beneficiary.id, savedVisits, engine.visit.visitDate, { excludeVisitId: engine.visit.id })
+    ? selectPatientMemory(beneficiary.id, savedVisits, engine.visit.visitDate, {
+      excludeVisitId: engine.visit.id,
+      beforeCreatedAt: engine.visit.createdAt,
+    })
     : null;
   const prevVisit = memory?.latest
     ? savedVisits?.find((item) => item.id === memory.latest?.visitId && item.status === 'saved')
@@ -185,8 +188,8 @@ export function FinalReview({ snapshot, controller, durable = false, savedVisits
                   {isResolved && resolution && (
                     <p className="small muted">{p1Copy.anm.explanation}: {resolution.explanation}</p>
                   )}
-                  {!isResolved && !changed && (
-                    <div className="review-unchanged-box">
+                  {!isResolved && (
+                    <>
                       {field === 'notes' && (
                         <div className="review-notes">
                           <label htmlFor="correction-notes-edit">{p1Copy.correctionReview.editNotesLabel}</label>
@@ -204,25 +207,29 @@ export function FinalReview({ snapshot, controller, durable = false, savedVisits
                           </PrimaryButton>
                         </div>
                       )}
-                      <label htmlFor={inputId}>{p1Copy.correctionReview.unchangedExplanationLabel}</label>
-                      <input
-                        id={inputId}
-                        type="text"
-                        value={unchangedNotes[field] ?? ''}
-                        placeholder={p1Copy.correctionReview.unchangedExplanationPlaceholder}
-                        onChange={(event) => {
-                          const val = event.target.value;
-                          setUnchangedNotes((curr) => ({ ...curr, [field]: val }));
-                          setUnchangedErrors((curr) => ({ ...curr, [field]: false }));
-                        }}
-                      />
-                      {unchangedErrors[field] && (
-                        <p className="capture-error" role="alert"><Icon name="alert" />{p1Copy.correctionReview.explanationRequired}</p>
+                      {!changed && (
+                        <div className="review-unchanged-box">
+                          <label htmlFor={inputId}>{p1Copy.correctionReview.unchangedExplanationLabel}</label>
+                          <input
+                            id={inputId}
+                            type="text"
+                            value={unchangedNotes[field] ?? ''}
+                            placeholder={p1Copy.correctionReview.unchangedExplanationPlaceholder}
+                            onChange={(event) => {
+                              const val = event.target.value;
+                              setUnchangedNotes((curr) => ({ ...curr, [field]: val }));
+                              setUnchangedErrors((curr) => ({ ...curr, [field]: false }));
+                            }}
+                          />
+                          {unchangedErrors[field] && (
+                            <p className="capture-error" role="alert"><Icon name="alert" />{p1Copy.correctionReview.explanationRequired}</p>
+                          )}
+                          <PrimaryButton variant="secondary" onClick={() => handleConfirmUnchanged(field)}>
+                            {p1Copy.correctionReview.confirmUnchangedBtn}
+                          </PrimaryButton>
+                        </div>
                       )}
-                      <PrimaryButton variant="secondary" onClick={() => handleConfirmUnchanged(field)}>
-                        {p1Copy.correctionReview.confirmUnchangedBtn}
-                      </PrimaryButton>
-                    </div>
+                    </>
                   )}
                   {!isResolved && changed && (
                     <p className="small muted">{p1Copy.correctionReview.completeFieldConfirm}</p>
