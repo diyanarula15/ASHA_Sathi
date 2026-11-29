@@ -29,12 +29,17 @@ MAX_SECONDS = 61
 SAMPLE_RATE = 16000
 LOAD_RETRY_DELAYS = (5, 15, 30, 60)
 RETRY_COOLDOWN_SECONDS = 60
+CANCEL_DRAIN_WAIT_SECONDS = 25.0
+DISCONNECT_POLL_SECONDS = 0.05
 
 model = None
 state = "loading"
 active_model_name = MODEL_NAME
 active_beam_size = BEAM_SIZE
 inference_lock = threading.Lock()
+_in_flight_active = threading.Event()
+_draining_cancelled = threading.Event()
+_drain_tasks: set[asyncio.Task] = set()
 _load_lock = threading.Lock()
 _loading_thread: threading.Thread | None = None
 _last_failed_at = 0.0
@@ -151,12 +156,50 @@ def transcribe(payload: bytes, context: str | None = None):
         initial_prompt=prompt,
         condition_on_previous_text=False,
         vad_filter=True,
-        vad_parameters={"min_speech_duration_ms": 100, "speech_pad_ms": 400},
+        vad_parameters={"min_speech_duration_ms": 100, "min_silence_duration_ms": 500, "speech_pad_ms": 300},
         compression_ratio_threshold=2.0,
         log_prob_threshold=-1.0,
         max_new_tokens=max_new_tokens,
     )
     return " ".join(s.text.strip() for s in segments if s.text and s.text.strip())
+
+
+async def _watch_disconnect(request: Request) -> None:
+    while not await request.is_disconnected():
+        await asyncio.sleep(DISCONNECT_POLL_SECONDS)
+
+
+async def _drain_abandoned_work(work: asyncio.Task) -> None:
+    try:
+        await work
+    except BaseException:
+        pass
+    finally:
+        _draining_cancelled.clear()
+        _in_flight_active.clear()
+        inference_lock.release()
+
+
+async def _acquire_inference_slot(request: Request) -> bool:
+    if inference_lock.acquire(blocking=False):
+        return True
+    # When an earlier request was cancelled mid-decode, wait briefly for its CPU thread
+    # to drain instead of failing the immediate follow-up recording with HTTP 429.
+    if not _in_flight_active.is_set() and not _draining_cancelled.is_set():
+        return False
+    grace_deadline = time.monotonic() + (DISCONNECT_POLL_SECONDS * 3)
+    drain_deadline = time.monotonic() + CANCEL_DRAIN_WAIT_SECONDS
+    while True:
+        if await request.is_disconnected():
+            return False
+        if inference_lock.acquire(blocking=False):
+            return True
+        now = time.monotonic()
+        if not _draining_cancelled.is_set() and now >= grace_deadline:
+            return False
+        if now >= drain_deadline:
+            return False
+        await asyncio.sleep(DISCONNECT_POLL_SECONDS)
 
 
 @app.post("/api/speech/transcribe")
@@ -185,9 +228,12 @@ async def recognize(request: Request):
         if await request.is_disconnected():
             return JSONResponse(status_code=499, content={"detail": "cancelled"})
 
-        if not inference_lock.acquire(blocking=False):
+        if not await _acquire_inference_slot(request):
+            if await request.is_disconnected():
+                return JSONResponse(status_code=499, content={"detail": "cancelled"})
             raise HTTPException(429, detail="recognizer-busy")
         lock_acquired = True
+        _in_flight_active.set()
 
         payload = bytes(chunks)
         chunks.clear()
@@ -196,12 +242,34 @@ async def recognize(request: Request):
             work = asyncio.create_task(asyncio.to_thread(transcribe, payload))
         else:
             work = asyncio.create_task(asyncio.to_thread(transcribe, payload, speech_context))
+        disconnect_task = asyncio.create_task(_watch_disconnect(request))
         try:
-            text = await asyncio.shield(work)
+            done, _pending = await asyncio.wait(
+                {work, disconnect_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if work not in done:
+                _draining_cancelled.set()
+                lock_acquired = False
+                drain_task = asyncio.create_task(_drain_abandoned_work(work))
+                _drain_tasks.add(drain_task)
+                drain_task.add_done_callback(_drain_tasks.discard)
+                return JSONResponse(status_code=499, content={"detail": "cancelled"})
+            text = work.result()
         except asyncio.CancelledError:
-            # CPU decoding cannot be interrupted safely: hold the lock until it ends.
-            await work
+            _draining_cancelled.set()
+            lock_acquired = False
+            drain_task = asyncio.create_task(_drain_abandoned_work(work))
+            _drain_tasks.add(drain_task)
+            drain_task.add_done_callback(_drain_tasks.discard)
             raise
+        finally:
+            if not disconnect_task.done():
+                disconnect_task.cancel()
+                try:
+                    await disconnect_task
+                except asyncio.CancelledError:
+                    pass
         return {
             "text": text,
             "provider": "faster-whisper",
@@ -221,4 +289,5 @@ async def recognize(request: Request):
     finally:
         chunks.clear()
         if lock_acquired:
+            _in_flight_active.clear()
             inference_lock.release()

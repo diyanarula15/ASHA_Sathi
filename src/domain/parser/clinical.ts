@@ -1,5 +1,5 @@
 import type { ParseContext } from '../engineContracts';
-import { BP_ANCHORS, MONTH_UNITS } from '../language/aliases';
+import { BP_ANCHORS, FOLLOW_UP_ANCHORS, MEDICINE_ALIASES, MONTH_UNITS, SYMPTOM_ALIASES } from '../language/aliases';
 import { parseBPNumber, parseNumber, parseOrdinal, type NumberParseResult } from '../language/numbers';
 import { validateBP, validateMonths } from '../validation';
 import { candidate, clauseBounds, evidenceSpan, indices, isNumberToken, missing, numberPrefix, numberSuffix, phraseMatches, sentenceBreaks, tokenText, type ParsedField, type Token, type TokenMatch } from './common';
@@ -195,6 +195,11 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
   const anchors = phraseMatches(tokens, BP_ANCHORS);
   const starts = anchors.length ? anchors : targeted && tokens.length ? [{ start: 0, end: 0 }] : [];
   if (!starts.length) return missing();
+  const otherAnchors = phraseMatches(tokens, [
+    ...Object.values(MEDICINE_ALIASES).flat(),
+    ...Object.values(SYMPTOM_ALIASES).flat(),
+    ...FOLLOW_UP_ANCHORS,
+  ]);
   const pairs: Pair[] = [];
   for (let anchorIdx = 0; anchorIdx < starts.length; anchorIdx += 1) {
     const anchor = starts[anchorIdx]!;
@@ -202,6 +207,8 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
     while (limit < tokens.length && !sentenceBreaks.has(tokens[limit]?.text ?? '')) limit += 1;
     const nextAnchor = anchors.length > 0 && anchorIdx + 1 < starts.length ? starts[anchorIdx + 1] : undefined;
     if (nextAnchor) limit = Math.min(limit, nextAnchor.start);
+    const nextOther = otherAnchors.find((other) => other.start >= anchor.end);
+    if (nextOther) limit = Math.min(limit, nextOther.start);
     const pair = readPair(tokens, anchor.end, limit, anchor.start);
     // A reading can immediately precede its label: "130/90 BP hai".
     let previousEnd = anchor.start;

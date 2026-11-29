@@ -7,7 +7,7 @@ import { StatusLabel } from '../../components/StatusLabel';
 import { dateInTimeZone, systemClock } from '../../domain/clock';
 import { isISODate } from '../../domain/date';
 import type { ClinicalField, ClinicalValues, DraftIdentity, ParseResult } from '../../domain/engineContracts';
-import { parseVisit } from '../../domain/parser/parseVisit';
+import { MAX_PARSER_TRANSCRIPT_CHARS, parseVisit } from '../../domain/parser/parseVisit';
 import { selectPatientMemory } from '../../domain/patientMemory';
 import type { Field, Visit, VocabularySnapshot } from '../../domain/types';
 import { PRIMARY_TRANSCRIPT } from '../../fixtures/transcripts';
@@ -352,6 +352,7 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
           ref={transcriptRef}
           id="visit-transcript"
           rows={6}
+          maxLength={MAX_PARSER_TRANSCRIPT_CHARS}
           value={snapshot.transcriptInput}
           placeholder={captureCopy.transcriptPlaceholder}
           aria-describedby="visit-transcript-help capture-submit-help"

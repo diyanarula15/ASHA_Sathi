@@ -166,6 +166,42 @@ class SpeechEndpointTests(unittest.TestCase):
         kwargs = fake_model.transcribe.call_args.kwargs
         self.assertEqual(kwargs["initial_prompt"], model_config.PROMPTS_BY_CONTEXT["symptoms"])
         self.assertEqual(kwargs["max_new_tokens"], model_config.MAX_TOKENS_BY_CONTEXT["symptoms"])
+        self.assertEqual(kwargs["vad_parameters"]["min_silence_duration_ms"], 500)
+
+    def test_follow_up_request_waits_for_draining_cancelled_decode_instead_of_429(self):
+        payload, _ = tone_wav(1)
+        acquired = speech_app.inference_lock.acquire(blocking=False)
+        self.assertTrue(acquired)
+        speech_app._in_flight_active.set()
+        speech_app._draining_cancelled.set()
+
+        def release_soon():
+            import time as _time
+            _time.sleep(0.08)
+            speech_app._draining_cancelled.clear()
+            speech_app._in_flight_active.clear()
+            speech_app.inference_lock.release()
+
+        import threading as _threading
+        releaser = _threading.Thread(target=release_soon, daemon=True)
+        releaser.start()
+        try:
+            with patch.object(speech_app, "transcribe", return_value="जी हाँ"):
+                response = self.post_audio(payload, **{"x-speech-context": "confirmation"})
+        finally:
+            releaser.join(timeout=2)
+            speech_app._draining_cancelled.clear()
+            speech_app._in_flight_active.clear()
+            if speech_app.inference_lock.locked():
+                speech_app.inference_lock.release()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["text"], "जी हाँ")
+
+    def test_default_model_source_uses_pinned_hindi_ct2_for_fresh_clone(self):
+        self.assertEqual(model_config.MODEL_ID, "ukta-app/whisper-hindi-ct2")
+        self.assertEqual(model_config.MODEL_NAME, "hindi-small")
+        self.assertEqual(len(model_config.MODEL_REVISION), 40)
 
     def test_empty_and_oversized_uploads_bypass_inference_lock(self):
         acquired = speech_app.inference_lock.acquire(blocking=False)

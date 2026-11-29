@@ -13,6 +13,7 @@ import { p0Copy } from '../../i18n/p0';
 import {
   ALLOWLISTED_CORRECTION_FIELDS, anmCorrectionErrorText, formatCorrectionFieldValue, p1Copy,
 } from '../../i18n/p1';
+import { reviewFlagReasons } from '../../i18n/review';
 import type { LocalVisitRepository, PersistedSnapshot } from '../../services/persistence/contracts';
 import { getVerificationFingerprint } from '../../services/persistence/schema';
 import {
@@ -183,7 +184,7 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
         </p>
       )}
       {visit.flags.length > 0 && <div className="anm-card-reasons">
-        {visit.flags.map((flag) => <p key={flag.code}><strong>{flag.reason}</strong></p>)}
+        {visit.flags.map((flag) => <p key={flag.code}><strong>{reviewFlagReasons[flag.code] ?? flag.reason}</strong></p>)}
       </div>}
       <button type="button" className="button button--secondary" onClick={() => openVisit(visit)}>
         {copy.openReview}
@@ -239,7 +240,7 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
         <h2 id="anm-reasons-title">{copy.reasons}</h2>
         <p className="anm-flag-label">{copy.flagLabel}</p>
         {selectedVisit.flags.map((flag) => <article key={flag.code} className="anm-reason">
-          <strong>{flag.reason}</strong><p>{flag.code}</p>
+          <strong>{reviewFlagReasons[flag.code] ?? flag.reason}</strong><p>{flag.code}</p>
           {flag.evidence.length > 0 && <ul>{flag.evidence.map((line, index) => <li key={`${flag.code}-${index}`}>{line}</li>)}</ul>}
         </article>)}
       </section>}

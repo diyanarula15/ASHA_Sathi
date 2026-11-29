@@ -1,17 +1,46 @@
-ASHA Sathi Local Speech Service — Third-Party Licenses & Model Attribution
+ASHA Sathi — Third-Party Licenses, Runtime Dependencies & Model Attribution
 
-1. faster-whisper
+=== Local Speech Recognition Service (server/speech/) ===
+
+1. faster-whisper (==1.2.1)
    - Purpose: Local CTranslate2-backed Whisper inference wrapper used in server/speech.
-   - License: MIT License
+   - License: MIT License (https://github.com/SYSTRAN/faster-whisper)
 
-2. CTranslate2
+2. CTranslate2 (==4.9.1)
    - Purpose: Fast C++ inference engine (CPU int8 execution) used by faster-whisper.
-   - License: MIT License
+   - License: MIT License (https://github.com/OpenNMT/CTranslate2)
 
-3. IndicWhisper / AI4Bharat Hindi Whisper-small (`hindi-small-ct2`)
-   - Source: AI4Bharat / Vasista / IIT Madras IndicWhisper (`vasista22/whisper-hindi-small`) converted locally to CTranslate2 int8 format (`server/speech/models/hindi-small-ct2`).
-   - Upstream Model License: MIT License
+3. Silero VAD (bundled via faster-whisper / onnxruntime)
+   - Purpose: Local voice-activity detection to suppress silence hallucinations and split pauses.
+   - License: MIT License (https://github.com/snakers4/silero-vad)
 
-4. FastAPI / Starlette / Uvicorn / SoundFile / NumPy
-   - Purpose: Local HTTP speech transcription API server and audio decoding.
-   - Licenses: MIT / BSD-3-Clause
+4. PyAV (av==16.1.0) and bundled FFmpeg shared libraries
+   - Purpose: Bounded in-memory audio container decoding and 16 kHz mono resampling.
+   - PyAV Wrapper License: BSD-3-Clause (https://github.com/PyAV-Org/PyAV)
+   - Bundled FFmpeg Libraries: LGPLv2.1+ / GPLv2+ depending on wheel build configuration.
+     Verify wheel FFmpeg build flags and include full FFmpeg license/source compliance
+     notices prior to commercial binary/container redistribution.
+
+5. FastAPI (==0.115.12), Starlette, Uvicorn (==0.34.3), NumPy
+   - Purpose: Local HTTP speech transcription API server and PCM array handling.
+   - Licenses: MIT License (FastAPI) / BSD-3-Clause License (Starlette, Uvicorn, NumPy)
+
+6. Default Hindi Speech Model: vasista22/whisper-hindi-small -> ukta-app/whisper-hindi-ct2
+   - Upstream Model: Speech Lab, IIT Madras (`vasista22/whisper-hindi-small`)
+   - Pre-converted CT2 int8 Artifact: `ukta-app/whisper-hindi-ct2` (pinned revision `da34ed3b394c7466bd4277c1b3088b7f8a63aa2e`)
+   - License: Apache-2.0 License (inherited from upstream `vasista22/whisper-hindi-small`)
+
+=== Offline Voice Assistant NLU (src/domain/nlu/) ===
+
+7. ASHA-NLU v3 Offline Distilled Intent Model (`src/domain/nlu/intentModel.json`)
+   - Runtime Engine: 100% pure TypeScript, zero external runtime dependencies.
+   - Offline Distillation Teachers (training time only, not bundled at runtime):
+     * `intfloat/multilingual-e5-small` — MIT License
+     * `l3cube-pune/hing-mbert` — CC-BY-4.0 License
+   - Offline Training/OOS Corpora (training time only, not bundled at runtime):
+     * `SetFit/amazon_massive_intent_hi-IN` — CC-BY-4.0 License
+     * `vaibhav-4-ai/hinglish-massive-paired` — CC-BY-4.0 License
+     * `mohddanish305/voice-command-intents-hindi-hinglish-english` — MIT License
+     * `Huzayfah-Patel/mindbridge-phq9-hindi-dialogues` — CC-BY-4.0 License
+     * `findnitai/english-to-hinglish` — Apache-2.0 License
+     * `Abhishekcr448/Hinglish-Everyday-Conversations-1M` — MIT License

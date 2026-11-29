@@ -181,7 +181,7 @@ function coveredIndexes(words: readonly string[], from: number, to: number, list
 }
 
 /** Walks back over qualifiers (and short bridge tokens immediately preceding negation/history anchors). */
-function walkBack(tokens: readonly Token[], index: number, floor: number): number {
+function walkBack(tokens: readonly Token[], index: number, floor: number, hasPreviousAnchor = false): number {
   let start = index;
   while (start > floor) {
     if (QUALIFIER.has(tokens[start - 1]!.text)) {
@@ -196,6 +196,12 @@ function walkBack(tokens: readonly Token[], index: number, floor: number): numbe
       steps += 1;
     }
     if (steps > 0 && probe >= floor && QUALIFIER_ANCHORS.has(tokens[probe]!.text)) {
+      // In unpunctuated Hindi ("बुखार नहीं है आई एफ ए की गोली दे दी"), "<negative> <copula>"
+      // closes the preceding clause and must not spill backward into the next clinical fact.
+      const closesPriorClause = hasPreviousAnchor
+        && NEGATIVE.has(tokens[probe]!.text)
+        && COPULA.has(tokens[start - 1]!.text);
+      if (closesPriorClause) break;
       start = probe;
       continue;
     }
@@ -274,10 +280,36 @@ function hasTrailingFiniteClause(tailWords: readonly string[]): boolean {
   return false;
 }
 
+const TRAILING_FOLLOWUP_UNITS = wordSet([
+  'दिन', 'हफ्ते', 'हफ्ता', 'हफ़्ते', 'हफ़्ता', 'सप्ताह', 'महीने', 'महीना',
+  'din', 'hafte', 'hafta', 'saptah', 'mahine', 'mahina',
+  'day', 'days', 'week', 'weeks', 'month', 'months', 'डे', 'डेज', 'वीक', 'वीक्स',
+]);
+const TRAILING_FOLLOWUP_AFTER = wordSet(['बाद', 'baad', 'later']);
+const TRAILING_FOLLOWUP_PREFIX = wordSet(['अगले', 'अगली', 'agle', 'agale', 'agali', 'next', 'after', 'आफ्टर']);
+
+function hasTrailingFollowUpInterval(tailWords: readonly string[]): boolean {
+  if (tailWords.length < 2) return false;
+  for (let i = 0; i < tailWords.length; i += 1) {
+    if (!TRAILING_FOLLOWUP_UNITS.has(tailWords[i]!)) continue;
+    const prev = tailWords[i - 1] ?? '';
+    const prev2 = tailWords[i - 2] ?? '';
+    const next1 = tailWords[i + 1] ?? '';
+    const next2 = tailWords[i + 2] ?? '';
+    if (TRAILING_FOLLOWUP_AFTER.has(next1) || (['के', 'ke'].includes(next1) && TRAILING_FOLLOWUP_AFTER.has(next2))) {
+      return true;
+    }
+    if (TRAILING_FOLLOWUP_PREFIX.has(prev) || TRAILING_FOLLOWUP_PREFIX.has(prev2)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Where a predicate (copula, progressive, administration, negative or plan verb) closes the fact it
- * states. When an interrupting cue (conditional, instruction, discussion) or a new unpunctuated
- * finite clause follows that predicate, the predicate run ends the fact here.
+ * states. When an interrupting cue (conditional, instruction, discussion), a trailing follow-up
+ * interval, or a new unpunctuated finite clause follows that predicate, the predicate run ends the fact here.
  */
 function predicateCut(tokens: readonly Token[], first: Mention, last: Mention, end: number): number | null {
   const words = tokens.map(({ text }) => text);
@@ -293,7 +325,8 @@ function predicateCut(tokens: readonly Token[], first: Mention, last: Mention, e
     for (let probe = cut; probe < end; probe += 1) {
       if (cueEndAt(words, probe, INTERRUPTING) !== null) return cut;
     }
-    if (hasTrailingFiniteClause(words.slice(cut, end))) return cut;
+    const tailWords = words.slice(cut, end);
+    if (hasTrailingFiniteClause(tailWords) || hasTrailingFollowUpInterval(tailWords)) return cut;
     return null;
   }
   return null;
@@ -301,15 +334,22 @@ function predicateCut(tokens: readonly Token[], first: Mention, last: Mention, e
 
 /**
  * Scope of one unit (a mention or a coordinated group): preposed qualifiers, the group's
- * shared predicate, bounded by the next anchor, the clause end and any predicate cut.
+ * shared predicate, bounded by the previous/next anchor, the clause end and any predicate cut.
  */
 function unitScope(tokens: readonly Token[], members: readonly Mention[], anchors: readonly TokenMatch[]): { range: TokenMatch; prefixStart: number } {
   const first = members[0]!;
   const last = members[members.length - 1]!;
-  const prefixStart = walkBack(tokens, first.start, clauseBounds(tokens, first.start).start);
+  const prev = anchors.filter((anchor) => anchor.end <= first.start).sort((a, b) => b.end - a.end)[0];
+  const clauseStart = clauseBounds(tokens, first.start).start;
+  const floor = Math.max(clauseStart, prev?.end ?? 0);
+  const prefixStart = walkBack(tokens, first.start, floor, Boolean(prev && prev.end > clauseStart));
   let end = clauseBounds(tokens, last.start, members.length === 1).end;
   const next = anchors.filter((anchor) => anchor.start >= last.end).sort((a, b) => a.start - b.start)[0];
-  if (next) end = Math.min(end, walkBack(tokens, next.start, clauseBounds(tokens, next.start).start));
+  if (next) {
+    const nextClauseStart = clauseBounds(tokens, next.start).start;
+    const nextFloor = Math.max(nextClauseStart, last.end);
+    end = Math.min(end, walkBack(tokens, next.start, nextFloor, true));
+  }
   end = Math.max(last.end, end);
   const cut = predicateCut(tokens, first, last, end);
   if (cut !== null) end = cut;

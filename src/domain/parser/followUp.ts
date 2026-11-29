@@ -14,9 +14,11 @@ const months: readonly (readonly string[])[] = [
   ['november', 'nov', 'नवंबर', 'नवम्बर'], ['december', 'dec', 'दिसंबर', 'दिसम्बर'],
 ];
 const dayUnits = new Set(['din', 'दिन', 'day', 'days', 'डेज', 'डे']);
-const weekUnits = new Set(['hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'saptah', 'saptaah', 'सप्ताह', 'week', 'weeks']);
+const weekUnits = new Set(['hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'saptah', 'saptaah', 'सप्ताह', 'week', 'weeks', 'वीक', 'वीक्स']);
 const monthUnits = new Set(MONTH_UNITS.map((unit) => normalizeText(unit)));
 const afterWords = new Set(['baad', 'बाद', 'later']);
+const prefixAfterWords = new Set(['after', 'आफ्टर']);
+const prefixIntervalWords = new Set(['after', 'in', 'आफ्टर']);
 const nextMarkers = new Set(['agle', 'agale', 'अगले', 'agali', 'अगली', 'next']);
 const foreignDateMarkers = new Set(['dob', 'lmp', 'delivery', 'जन्म', 'डिलीवरी']);
 const uncertaintyWords = new Set(['nahi', 'nahin', 'नहीं', 'नही', 'not', 'maybe', 'shayad', 'शायद', '?', 'ya', 'या', 'or', 'kya', 'क्या']);
@@ -25,6 +27,13 @@ const NON_FOLLOWUP_OPTIONAL = [
   'दवा', 'दवाई', 'गोली', 'टैबलेट', 'आईएफए', 'टीटी',
   'symptom', 'symptoms', 'swelling', 'fever', 'headache', 'bleeding', 'medicine', 'medicines', 'ifa', 'tt',
 ];
+const UNRESOLVED_SPAN_BOUNDARIES = [
+  ...NON_FOLLOWUP_OPTIONAL,
+  'बीपी', 'bp', 'गर्भवती', 'pregnant', 'प्रेग्नेंट', 'इंजेक्शन', 'injection',
+];
+const CLAUSE_END_VERBS = new Set([
+  'है', 'हैं', 'था', 'थी', 'दी', 'दिया', 'गई', 'गया', 'ली', 'मिली', 'लगा', 'given', 'गिवन',
+]);
 
 type Reading = {
   value: string | null;
@@ -135,8 +144,8 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     }
     const count = numberSuffix(tokens, bounds.start, unitIndex);
     const prevWord = tokens[(count?.start ?? unitIndex) - 1]?.text ?? '';
-    const prefixWholeAfter = !!count && prevWord === 'after' && count.start - 1 === bounds.start && unitIndex + 1 === bounds.end && !hasMed && !hasForeignInClause(bounds);
-    const prefixInterval = !!count && (['after', 'in'].includes(prevWord) && contextual(unitIndex) || prefixWholeAfter);
+    const prefixWholeAfter = !!count && prefixAfterWords.has(prevWord) && count.start - 1 === bounds.start && unitIndex + 1 === bounds.end && !hasMed && !hasForeignInClause(bounds);
+    const prefixInterval = !!count && (prefixIntervalWords.has(prevWord) && contextual(unitIndex) || prefixWholeAfter);
     const next1 = tokens[unitIndex + 1]?.text ?? '';
     const next2 = tokens[unitIndex + 2]?.text ?? '';
     const hasKeBaad = ['ke', 'के'].includes(next1) && afterWords.has(next2);
@@ -239,7 +248,33 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
   if (!readings.length) {
     if (!anchors.length && !targeted) return missing();
     if (!tokens.length) return missing();
-    const ranges = anchors.length ? anchors.map((anchor) => clauseBounds(tokens, anchor.start)) : [{ start: 0, end: tokens.length }];
+    const boundaryAnchors = phraseMatches(tokens, UNRESOLVED_SPAN_BOUNDARIES);
+    const ranges = anchors.length
+      ? anchors.map((anchor) => {
+          const bounds = clauseBounds(tokens, anchor.start);
+          let localStart = bounds.start;
+          for (let i = boundaryAnchors.length - 1; i >= 0; i -= 1) {
+            const other = boundaryAnchors[i]!;
+            if (other.end <= anchor.start && other.start >= bounds.start) {
+              let afterOther = other.end;
+              while (afterOther < anchor.start && !CLAUSE_END_VERBS.has(tokens[afterOther]?.text ?? '')) {
+                afterOther += 1;
+              }
+              if (afterOther < anchor.start) afterOther += 1;
+              localStart = Math.max(localStart, afterOther);
+              break;
+            }
+          }
+          let localEnd = bounds.end;
+          for (const other of boundaryAnchors) {
+            if (other.start >= anchor.end && other.start < bounds.end) {
+              localEnd = Math.min(localEnd, other.start);
+              break;
+            }
+          }
+          return { start: Math.min(localStart, anchor.start), end: Math.max(localEnd, anchor.end) };
+        })
+      : [{ start: 0, end: tokens.length }];
     const spans = ranges.map((range) => evidenceSpan('followUpDate', transcript, tokens, range)).filter((span) => span !== null);
     return candidate<string>(null, 'ambiguous', context.source, spans, [], 'FOLLOW_UP_REQUIRES_EXACT_DATE');
   }

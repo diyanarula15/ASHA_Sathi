@@ -11,15 +11,31 @@ import { parseMedicines, parseSymptoms } from './optional';
 
 type ParsedFields = { [K in ClinicalField]: ParsedField<ClinicalValues[K]> };
 
+/** Upper bound on transcript characters parsed per pass to prevent quadratic UI freezes on huge pasted blobs. */
+export const MAX_PARSER_TRANSCRIPT_CHARS = 4_000;
+
+function boundTranscriptForParsing(transcript: string): string {
+  if (transcript.length <= MAX_PARSER_TRANSCRIPT_CHARS) return transcript;
+  let cut = MAX_PARSER_TRANSCRIPT_CHARS;
+  // Never split a UTF-16 surrogate pair.
+  const code = transcript.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  // Prefer a clean word boundary within the last 80 characters when available.
+  const boundary = transcript.lastIndexOf(' ', cut);
+  if (boundary >= cut - 80 && boundary > 0) cut = boundary;
+  return transcript.slice(0, cut);
+}
+
 function parse(transcript: string, context: ParseContext, target?: ClinicalField): ParseResult {
   if (!isISODate(context.draft.visitDate)) throw new RangeError('Parser requires a valid ISO visit date.');
-  const { tokens, text: normalizedTranscript } = normalizeMedicalTranscript(transcript);
+  const parseInput = boundTranscriptForParsing(transcript);
+  const { tokens, text: normalizedTranscript } = normalizeMedicalTranscript(parseInput);
   const results: ParsedFields = {
-    bp: !target || target === 'bp' ? parseBP(transcript, tokens, context, target === 'bp') : missing(),
-    monthsPregnant: !target || target === 'monthsPregnant' ? parsePregnancy(transcript, tokens, context, target === 'monthsPregnant') : missing(),
-    followUpDate: !target || target === 'followUpDate' ? parseFollowUp(transcript, tokens, context, target === 'followUpDate') : missing(),
-    symptoms: !target || target === 'symptoms' ? parseSymptoms(transcript, tokens, context) : missing(),
-    medicinesGiven: !target || target === 'medicinesGiven' ? parseMedicines(transcript, tokens, context) : missing(),
+    bp: !target || target === 'bp' ? parseBP(parseInput, tokens, context, target === 'bp') : missing(),
+    monthsPregnant: !target || target === 'monthsPregnant' ? parsePregnancy(parseInput, tokens, context, target === 'monthsPregnant') : missing(),
+    followUpDate: !target || target === 'followUpDate' ? parseFollowUp(parseInput, tokens, context, target === 'followUpDate') : missing(),
+    symptoms: !target || target === 'symptoms' ? parseSymptoms(parseInput, tokens, context) : missing(),
+    medicinesGiven: !target || target === 'medicinesGiven' ? parseMedicines(parseInput, tokens, context) : missing(),
   };
   const consumed = new Set(Object.values(results).flatMap(({ consumed }) => [...consumed]));
   const fields: CandidateFields = {
@@ -41,7 +57,7 @@ function parse(transcript: string, context: ParseContext, target?: ClinicalField
         ? [{ field, reason: result.reason ?? 'REQUIRES_CLARIFICATION', evidence: [...result.candidate.evidence] }]
         : [];
     }),
-    notes: residualNotes(transcript, tokens, consumed),
+    notes: residualNotes(parseInput, tokens, consumed),
   };
 }
 

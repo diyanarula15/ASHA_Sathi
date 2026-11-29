@@ -17,7 +17,6 @@ services:
       SPEECH_BEAM_SIZE: "1"
     volumes:
       - speech-models:/models
-      - ./qa/stt-engine/hindi-small-ct2:/models/hindi-small-ct2:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/speech/status', timeout=2)"]

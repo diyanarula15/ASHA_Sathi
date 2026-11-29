@@ -17,6 +17,7 @@ __pycache__/
 
 # Local agent work, generated QA evidence and test reports
 qa/
+scripts/nlu/
 .agents/
 .codex/
 .claude/

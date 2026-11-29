@@ -2,14 +2,14 @@
 import os
 from pathlib import Path
 
-MODEL_ID = "Systran/faster-whisper-small"
-MODEL_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
-MODEL_NAME = "small"
+MODEL_ID = "ukta-app/whisper-hindi-ct2"
+MODEL_REVISION = "da34ed3b394c7466bd4277c1b3088b7f8a63aa2e"
+MODEL_NAME = "hindi-small"
 
 PROMPTS_BY_CONTEXT: dict[str, str] = {
     "visit_summary": "बीपी, बाय, बटा, IFA, आई एफ ए, TT, टी टी, फॉलो अप।",
     "confirmation": "हाँ, नहीं, जी हाँ, सही है, गलत है।",
-    "assistant": "सुनीता, कमला, आज का सारांश, फॉलो अप, क्लेम, सुधार।",
+    "assistant": "आज का सारांश, फॉलो अप, ओवरड्यू, क्लेम, भत्ता, सुधार, बकाया, विजिट, होम स्क्रीन।",
     "bp": "बीपी, ब्लड प्रेशर, एक सौ, बाय, बटा।",
     "monthsPregnant": "महीने, महीना, गर्भावस्था।",
     "followUpDate": "दिन बाद, हफ्ते बाद, महीने बाद, अगली मुलाक़ात, फॉलो अप।",

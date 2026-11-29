@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { isFinalReviewEligible } from '../domain/confirmation';
 import { dateInTimeZone, systemClock, type Clock } from '../domain/clock';
 import { selectDailyBriefing } from '../domain/dailyBriefing';
+import { preloadAssistantNluModel } from '../domain/nlu/modelLoader';
 import type { Beneficiary, CorrectionRequest, FollowUpDraftLink, Visit, VocabularySnapshot } from '../domain/types';
 import { selectActiveVocabulary, vocabularyScopeFor } from '../domain/vocabulary';
 import { createBeneficiaries } from '../fixtures/beneficiaries';
@@ -164,6 +165,18 @@ export default function App({
   const retrySync = () => { void runner?.run(); };
 
   useEffect(() => subscribeSpeechCapabilities(setCapabilities), []);
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => { void preloadAssistantNluModel(); }, { timeout: 2500 });
+      return () => { win.cancelIdleCallback?.(id); };
+    }
+    const timer = window.setTimeout(() => { void preloadAssistantNluModel(); }, 1500);
+    return () => { window.clearTimeout(timer); };
+  }, []);
   useEffect(() => { liveRef.current = { online, simulatedOffline, capabilities }; }, [online, simulatedOffline, capabilities]);
   useEffect(() => { profileRef.current = profile; vocabRef.current = activeVocabulary; }, [profile, activeVocabulary]);
   useEffect(() => {

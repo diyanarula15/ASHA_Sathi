@@ -231,12 +231,14 @@ function isRequiredKey(field: string | undefined): field is RequiredKey {
 export const reviewFlagReasons: Record<string, string> = {
   BP_REVIEW: 'BP सीमा तक पहुँचा',
   BLEEDING_REVIEW: 'खून आना बताया गया',
+  BP_WITH_SYMPTOMS: 'बढ़े हुए BP के साथ सिरदर्द या धुंधला दिखना बताया गया',
   BP_WITH_HEADACHE_OR_BLURRED_VISION: 'बढ़े हुए BP के साथ सिरदर्द या धुंधला दिखना बताया गया',
 };
 
 registerCopy(reviewFlagReasons, {
   BP_REVIEW: 'BP reached threshold',
   BLEEDING_REVIEW: 'Bleeding reported',
+  BP_WITH_SYMPTOMS: 'Elevated BP reported with headache or blurred vision',
   BP_WITH_HEADACHE_OR_BLURRED_VISION: 'Elevated BP reported with headache or blurred vision',
 });
 

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { PrimaryButton } from '../../components/PrimaryButton';
-import { parseAssistantCommand, resolveBeneficiaryQuery, type AssistantIntent } from '../../domain/assistant';
+import {
+  parseAssistantCommandWithTraceCore,
+  resolveBeneficiaryQuery,
+  type AssistantIntent,
+  type AssistantParseResult,
+} from '../../domain/assistantCore';
+import { preloadAssistantNluModel } from '../../domain/nlu/modelLoader';
 import { freezeClone } from '../../domain/confirmation';
 import { formatClaimBlockers, selectClaimReadiness } from '../../domain/claims';
 import { formatDailyBriefing, selectDailyBriefing, selectDueListSummary } from '../../domain/dailyBriefing';
@@ -115,6 +121,7 @@ export function VoiceAssistant(props: Props) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const triggerButtonRef = useRef<HTMLButtonElement>(null);
   const speakIdRef = useRef(0);
   const guardRef = useRef({ reqId: 0, open: false, route: currentRoute, generation: sessionGeneration, active: false });
 
@@ -151,12 +158,17 @@ export function VoiceAssistant(props: Props) {
     guardRef.current.route = currentRoute;
     guardRef.current.generation = sessionGeneration;
     if (open && !wasOpen) {
-      triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const active = document.activeElement;
+      triggerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
       titleRef.current?.focus();
+      void preloadAssistantNluModel();
     }
     if (closed || (invalidated && (wasOpen || prev.active))) invalidate(false);
-    if (closed && triggerRef.current?.isConnected) {
-      triggerRef.current.focus();
+    if (closed) {
+      const target = triggerRef.current?.isConnected && triggerRef.current !== document.body
+        ? triggerRef.current
+        : triggerButtonRef.current;
+      target?.focus();
       triggerRef.current = null;
     }
   }, [open, currentRoute, sessionGeneration, invalidate]);
@@ -513,6 +525,50 @@ export function VoiceAssistant(props: Props) {
     vocabulary,
   ]);
 
+  const applyParsedResult = useCallback((
+    rawText: string,
+    parsed: AssistantParseResult,
+    reqId: number,
+    route: string,
+    generation: number,
+    priorClarification: {
+      pendingIntentKind: 'select_patient' | 'patient_memory' | 'open_correction';
+      matches: readonly Beneficiary[];
+      correctionChoices?: readonly CorrectionChoice[];
+    } | null,
+    activeVocabulary?: VocabularySnapshot,
+  ) => {
+    if (!isFresh(reqId, route, generation)) return;
+    if (parsed.kind === 'intent') { executeIntent(parsed.intent, reqId, route, generation, activeVocabulary); return; }
+    if (parsed.reason === 'unsafe') { setState({ phase: 'error', message: p0Copy.assistant.unsafeBlocked }); return; }
+    if (priorClarification && parsed.reason === 'unsupported') {
+      const refined = resolveBeneficiaryQuery(rawText, priorClarification.matches, activeVocabulary);
+      if (priorClarification.pendingIntentKind === 'open_correction') {
+        if (refined.status === 'unique') {
+          const chosen = priorClarification.correctionChoices?.find((item) => item.beneficiary.id === refined.beneficiary.id);
+          if (chosen) { resolveCorrectionChoice(chosen, reqId, route, generation); return; }
+        } else if (refined.status === 'ambiguous') {
+          const ids = new Set(refined.matches.map((b) => b.id));
+          setState({
+            phase: 'clarification',
+            pendingIntentKind: 'open_correction',
+            matches: refined.matches,
+            correctionChoices: priorClarification.correctionChoices?.filter((item) => ids.has(item.beneficiary.id)),
+            message: p0Copy.assistant.clarificationPrompt,
+          });
+          return;
+        }
+      } else {
+        if (refined.status === 'unique') { resolveSelection(priorClarification.pendingIntentKind, refined.beneficiary, reqId, route, generation); return; }
+        if (refined.status === 'ambiguous') {
+          setState({ phase: 'clarification', pendingIntentKind: priorClarification.pendingIntentKind, matches: refined.matches, message: p0Copy.assistant.clarificationPrompt });
+          return;
+        }
+      }
+    }
+    setState({ phase: 'error', message: p0Copy.assistant.unknownCommand });
+  }, [executeIntent, isFresh, resolveCorrectionChoice, resolveSelection]);
+
   const runCommand = useCallback((
     rawText: string,
     captured?: { reqId: number; route: string; generation: number; vocabulary?: VocabularySnapshot },
@@ -522,44 +578,35 @@ export function VoiceAssistant(props: Props) {
     const generation = captured?.generation ?? sessionGeneration;
     const activeVocabulary = captured?.vocabulary ?? vocabulary;
     if (!isFresh(reqId, route, generation)) return;
+    const priorClarification = (state.phase === 'clarification' || state.phase === 'listening')
+      && state.pendingIntentKind && state.matches?.length
+      ? {
+          pendingIntentKind: state.pendingIntentKind,
+          matches: state.matches,
+          correctionChoices: state.correctionChoices,
+        }
+      : null;
     setState((prev) => ({ ...prev, phase: 'processing', message: p0Copy.assistant.processing }));
-    const parsed = parseAssistantCommand(rawText);
-    if (parsed.kind === 'intent') { executeIntent(parsed.intent, reqId, route, generation, activeVocabulary); return; }
-    if (parsed.reason === 'unsafe') { setState({ phase: 'error', message: p0Copy.assistant.unsafeBlocked }); return; }
-    if ((state.phase === 'clarification' || state.phase === 'listening') && state.pendingIntentKind && state.matches?.length && parsed.reason === 'unsupported') {
-      const refined = resolveBeneficiaryQuery(rawText, state.matches, activeVocabulary);
-      if (state.pendingIntentKind === 'open_correction') {
-        if (refined.status === 'unique') {
-          const chosen = state.correctionChoices?.find((item) => item.beneficiary.id === refined.beneficiary.id);
-          if (chosen) { resolveCorrectionChoice(chosen, reqId, route, generation); return; }
-        } else if (refined.status === 'ambiguous') {
-          const ids = new Set(refined.matches.map((b) => b.id));
-          setState({
-            phase: 'clarification',
-            pendingIntentKind: 'open_correction',
-            matches: refined.matches,
-            correctionChoices: state.correctionChoices?.filter((item) => ids.has(item.beneficiary.id)),
-            message: p0Copy.assistant.clarificationPrompt,
-          });
-          return;
-        }
-      } else {
-        if (refined.status === 'unique') { resolveSelection(state.pendingIntentKind, refined.beneficiary, reqId, route, generation); return; }
-        if (refined.status === 'ambiguous') {
-          setState({ phase: 'clarification', pendingIntentKind: state.pendingIntentKind, matches: refined.matches, message: p0Copy.assistant.clarificationPrompt });
-          return;
-        }
-      }
+    const trace = parseAssistantCommandWithTraceCore(rawText);
+    if (!trace.nluPending) {
+      applyParsedResult(rawText, trace.result, reqId, route, generation, priorClarification, activeVocabulary);
+      return;
     }
-    setState({ phase: 'error', message: p0Copy.assistant.unknownCommand });
+    void preloadAssistantNluModel().then((artifact) => {
+      if (!isFresh(reqId, route, generation)) return;
+      const finalResult = artifact
+        ? parseAssistantCommandWithTraceCore(rawText, { artifact }).result
+        : trace.result;
+      applyParsedResult(rawText, finalResult, reqId, route, generation, priorClarification, activeVocabulary);
+    });
   }, [
-    currentRoute, executeIntent, isFresh, resolveCorrectionChoice, resolveSelection,
-    sessionGeneration, state.correctionChoices, state.matches, state.pendingIntentKind, state.phase, vocabulary,
+    applyParsedResult, currentRoute, isFresh, sessionGeneration,
+    state.correctionChoices, state.matches, state.pendingIntentKind, state.phase, vocabulary,
   ]);
 
   if (!open) {
     return (
-      <button type="button" className="assistant-trigger" disabled={disabled} onClick={onOpen} aria-label={p0Copy.assistant.title}>
+      <button ref={triggerButtonRef} type="button" className="assistant-trigger" disabled={disabled} onClick={onOpen} aria-label={p0Copy.assistant.title}>
         <span>{p0Copy.assistant.trigger}</span>
       </button>
     );
