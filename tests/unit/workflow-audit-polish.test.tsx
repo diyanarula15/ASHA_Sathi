@@ -329,7 +329,9 @@ describe('5. VisitHistory initialMonth/newest-first/flagged & MonthlyClaims -> V
     const titles = () => Array.from(document.querySelectorAll('.visit-history-card h2')).map((h) => h.textContent);
     expect(titles()).toEqual(['रेखा देवी', 'कमला देवी', 'सुनीता देवी']);
 
+    fireEvent.click(screen.getByText(/छँटाई:/));
     fireEvent.change(screen.getByRole('combobox', { name: historyCopy.statusLabel }), { target: { value: 'flagged' } });
+    expect(screen.getByText(/छँटाई:/)).toHaveTextContent('चिह्नित');
     expect(titles()).toEqual(['कमला देवी']);
 
     fireEvent.change(screen.getByRole('combobox', { name: historyCopy.statusLabel }), { target: { value: 'all' } });

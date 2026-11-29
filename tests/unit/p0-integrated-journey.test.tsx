@@ -143,6 +143,7 @@ describe('P0 Integrated 7-Step Acceptance Journey', () => {
     fireEvent.click(screen.getByRole('button', { name: 'चुनें' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'अनुमति दें' }));
+    fireEvent.click(screen.getByText('पिछली मुलाक़ातें देखें'));
     const captureMemory = screen.getByTestId('patient-memory');
     expect(within(captureMemory).getByText(/120 \/ 80/)).toBeVisible();
     expect(within(captureMemory).getByText(/6 महीने/)).toBeVisible();

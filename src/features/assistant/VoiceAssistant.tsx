@@ -860,7 +860,7 @@ export function VoiceAssistant(props: Props) {
           <div className="assistant-examples">
             <p>{p0Copy.assistant.examplesHeading}</p>
             <ul>
-              {p0Copy.assistant.examples.map((example) => (
+              {p0Copy.assistant.examples.slice(0, 2).map((example) => (
                 <li key={example}>
                   <button type="button" className="capture-chip" onClick={() => runCommand(example)}>
                     {example}
@@ -868,6 +868,12 @@ export function VoiceAssistant(props: Props) {
                 </li>
               ))}
             </ul>
+            {p0Copy.assistant.examples.length > 2 && <details className="information-disclosure">
+              <summary>{lang === 'hi' ? 'और उदाहरण देखें' : 'More examples'}</summary>
+              <ul>{p0Copy.assistant.examples.slice(2).map((example) => (
+                <li key={example}><button type="button" className="capture-chip" onClick={() => runCommand(example)}>{example}</button></li>
+              ))}</ul>
+            </details>}
           </div>
         )}
       </div>

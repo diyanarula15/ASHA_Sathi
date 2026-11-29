@@ -61,7 +61,7 @@ type HistoryProps = {
 };
 
 export function VisitHistory({ repositorySnapshot, detailId, onSelect, initialMonth, sync, canSync, onRetry }: HistoryProps) {
-  useLang();
+  const lang = useLang();
   const statusProps = { sync, canSync, onRetry };
   const visits = repositorySnapshot?.savedVisits ?? [];
   const beneficiaries = repositorySnapshot?.beneficiaries ?? [];
@@ -123,7 +123,10 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, initialMo
           <p className="small">{p1Copy.anm.reason}: {activeReq.reason}</p>
         </section>
       )}
-      <PatientMemoryCard memory={memory} comparison={comparison} />
+      <details className="information-disclosure">
+        <summary>{lang === 'hi' ? 'पिछली मुलाक़ातें देखें' : 'View previous visits'}</summary>
+        <PatientMemoryCard memory={memory} comparison={comparison} />
+      </details>
       <VisitFieldCards visit={selected} notesAcknowledged />
       {selected.flags.map((flag) => <ReviewFlag key={flag.code} flag={flag} />)}
       {selected.flags.length > 0 && <p className="small muted">{reviewCopy.flagNote}</p>}
@@ -176,6 +179,8 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, initialMo
   return <>
     <h1 tabIndex={-1}>{hi.visits}</h1>
     <p className="english" lang="en">{en.visits}</p>
+    <details className="information-disclosure">
+      <summary>{lang === 'hi' ? 'छँटाई' : 'Filters'}: {historyCopy.statusOptions.find(({ value }) => value === statusFilter)?.label}{monthFilter ? ` · ${monthFilter}` : ''}</summary>
     <div className="history-filters">
       <label>{historyCopy.statusLabel}
         <select aria-label={historyCopy.statusLabel} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as HistoryStatus)}>
@@ -186,6 +191,7 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, initialMo
         <input aria-label={historyCopy.monthLabel} type="month" value={monthFilter} onChange={(event) => setMonthFilter(event.target.value)} />
       </label>
     </div>
+    </details>
     {visits.length === 0
       ? <EmptyState title={hi.visitsEmpty} description={hi.visitsHelp} icon="visits" />
       : filteredVisits.length === 0

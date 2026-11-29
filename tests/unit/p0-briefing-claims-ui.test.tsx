@@ -333,6 +333,7 @@ describe('P0-04 Claim Intelligence UI (CI-T01 through CI-T07)', () => {
       p0Copy.claims.reasons.documentation_ready,
     );
 
+    fireEvent.click(within(recordsSection).getByText(/छँटाई:/));
     const stageGroup = within(recordsSection).getByRole('group', { name: p0Copy.claims.filterStage });
     fireEvent.click(within(stageGroup).getByRole('button', { name: 'ANC-2' }));
     expect(recordsSection.querySelectorAll('.claims-record-card')).toHaveLength(2);
@@ -342,6 +343,8 @@ describe('P0-04 Claim Intelligence UI (CI-T01 through CI-T07)', () => {
     expect(recordsSection.querySelectorAll('.claims-record-card')).toHaveLength(1);
     expect(recordsSection.querySelector('[data-visit-id="v-ready"]')).toHaveTextContent('सुनीता देवी');
     expect(recordsSection.querySelector('[data-visit-id="v-ready"]')).toHaveTextContent('महेश');
+    expect(within(recordsSection).getByText(/छँटाई:/)).toHaveTextContent('ANC-2');
+    expect(within(recordsSection).getByText(/छँटाई:/)).toHaveTextContent(claimsText.verified);
 
     fireEvent.click(within(recordsSection).getByRole('button', { name: p0Copy.claims.openRecord }));
     expect(onOpenDetail).toHaveBeenCalledWith('v-ready');

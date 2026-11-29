@@ -50,7 +50,7 @@ function newestVerifiedFirst(left: Visit, right: Visit): number {
 }
 
 export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDashboardProps) {
-  useLang();
+  const lang = useLang();
   const [selection, setSelection] = useState<Selection | null>(null);
   const [operation, setOperation] = useState<'idle' | 'processing' | 'failed'>('idle');
   const [announcement, setAnnouncement] = useState('');
@@ -236,7 +236,10 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
         <p>{copy.savedAt}: {savedTime(selectedVisit.savedAt)}</p>
         {selectedVisit.syncedAt && <p>{copy.syncedAt}: {savedTime(selectedVisit.syncedAt)}</p>}
       </section>}
-      <PatientMemoryCard memory={memory} comparison={comparison} emptyText={p0Copy.memory.noPriorSynced} />
+      <details className="information-disclosure">
+        <summary>{lang === 'hi' ? 'पिछली मुलाक़ातें देखें' : 'View previous visits'}</summary>
+        <PatientMemoryCard memory={memory} comparison={comparison} emptyText={p0Copy.memory.noPriorSynced} />
+      </details>
       <VisitFieldCards visit={selectedVisit} notesAcknowledged />
       {selectedVisit.flags.length > 0 && <section className="anm-reasons" aria-labelledby="anm-reasons-title">
         <h2 id="anm-reasons-title">{copy.reasons}</h2>
@@ -247,8 +250,8 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
         </article>)}
       </section>}
       {selectedVisit.revision > 1 && visibleLinks.length > 0 && (
-        <section className="anm-revision-history" aria-labelledby="anm-revision-history-title">
-          <h2 id="anm-revision-history-title">{p1Copy.anm.revisionHistoryTitle}</h2>
+        <details className="anm-revision-history information-disclosure" open={!alreadyVerified}>
+          <summary><span>{p1Copy.anm.revisionHistoryTitle}</span> ({visibleLinks.length})</summary>
           {visibleLinks.map((link) => {
             const prevVisit = priorArchived.find((v) => v.revision === link.previousRevision);
             const nextVisit = link.revision === selectedVisit.revision
@@ -278,7 +281,7 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
               </ul>
             </article>;
           })}
-        </section>
+        </details>
       )}
       <details className="anm-evidence">
         <summary>{copy.evidence}</summary>

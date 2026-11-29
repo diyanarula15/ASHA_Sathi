@@ -5,16 +5,21 @@ import { hi } from '../i18n';
 import { setLang, useLang } from '../i18n/locale';
 
 /** Language and theme switches; each change spills out of the button that was pressed. */
-export function PrefToggles() {
+export function LanguageToggle() {
   const lang = useLang();
-  const theme = useTheme();
   const langRef = useRef<HTMLButtonElement>(null);
+  return <button ref={langRef} type="button" className="pref-toggle language-toggle" aria-label={hi.switchLanguage}
+    title={hi.switchLanguage}
+    onClick={() => spillFrom(langRef.current, () => setLang(lang === 'hi' ? 'en' : 'hi'))}>
+    <span className="pref-toggle-glyph" lang={lang === 'hi' ? 'en' : 'hi'} aria-hidden="true">{hi.languageGlyph}</span>
+  </button>;
+}
+
+export function PrefToggles({ showLanguage = true }: { showLanguage?: boolean }) {
+  const theme = useTheme();
   const themeRef = useRef<HTMLButtonElement>(null);
   return <div className="pref-toggles">
-    <button ref={langRef} type="button" className="pref-toggle" aria-label={hi.switchLanguage}
-      onClick={() => spillFrom(langRef.current, () => setLang(lang === 'hi' ? 'en' : 'hi'))}>
-      <span className="pref-toggle-glyph" lang={lang === 'hi' ? 'en' : 'hi'} aria-hidden="true">{hi.languageGlyph}</span>
-    </button>
+    {showLanguage && <LanguageToggle />}
     <button ref={themeRef} type="button" className="pref-toggle" aria-label={theme === 'dark' ? hi.lightMode : hi.darkMode}
       onClick={() => spillFrom(themeRef.current, () => setTheme(theme === 'dark' ? 'light' : 'dark'))}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false">

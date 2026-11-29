@@ -396,6 +396,7 @@ describe('Agent E — Cross-Feature End-to-End Journeys (P0, P1, P2 & App)', () 
     expect(followUpCard).not.toBeNull();
     fireEvent.click(getButton(p0Copy.followUp.startFollowUp, followUpCard));
     expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P01');
+    fireEvent.click(screen.getByText('पिछली मुलाक़ातें देखें'));
     const captureMemory = screen.getByTestId('patient-memory');
     expect(within(captureMemory).getByText(/118 \/ 78/)).toBeVisible();
     expect(within(captureMemory).getByText(/6 महीने/)).toBeVisible();
@@ -789,6 +790,7 @@ describe('Agent E — Cross-Feature End-to-End Journeys (P0, P1, P2 & App)', () 
       (b) => b.textContent?.trim() === 'विवरण देखें',
     )!;
     fireEvent.click(v2Card);
+    fireEvent.click(screen.getByText('पिछली मुलाक़ातें देखें'));
     const v2Memory = screen.getByTestId('patient-memory');
     expect(within(v2Memory).getByText(/\+12 \/ \+8/)).toBeVisible();
     expect(within(v2Memory).getByText(/114\/76/)).toBeVisible();

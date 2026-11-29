@@ -55,7 +55,7 @@ export function MonthlyClaims({
   sync,
   onRetry,
 }: Props) {
-  useLang();
+  const lang = useLang();
   const [localMonth, setLocalMonth] = useState(() => dateInTimeZone(clock()).slice(0, 7));
   const [warning, setWarning] = useState(false);
   const [stageFilter, setStageFilter] = useState<StageFilter>('all');
@@ -177,6 +177,10 @@ export function MonthlyClaims({
 
       <section className="claims-records" aria-label={p0Copy.claims.recordsHeading}>
         <h2 className="claims-records-title">{p0Copy.claims.recordsHeading}</h2>
+        <details className="information-disclosure claims-filters">
+          <summary>
+            {lang === 'hi' ? 'छँटाई' : 'Filters'}: {stageOptions.find((option) => option.value === stageFilter)?.label} · {statusOptions.find((option) => option.value === statusFilter)?.label}
+          </summary>
         <div className="claims-filter-group">
           <span className="claims-filter-label">{p0Copy.claims.filterStage}</span>
           <div className="claims-filter-row" role="group" aria-label={p0Copy.claims.filterStage}>
@@ -209,6 +213,7 @@ export function MonthlyClaims({
             ))}
           </div>
         </div>
+        </details>
         {filteredItems.length === 0 ? (
           <p className="claims-records-empty">{p0Copy.claims.emptyRecords}</p>
         ) : (

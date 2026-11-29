@@ -565,6 +565,8 @@ function BriefingDetails({
           </button>
         )}
       </div>
+      <details className="information-disclosure">
+        <summary>{lang === 'hi' ? 'सभी गिनती देखें' : 'View all counts'}</summary>
       <dl className="due-briefing-grid">
         {metrics.map(([key, label, value]) => (
           <div className="due-briefing-metric" key={key}>
@@ -574,6 +576,7 @@ function BriefingDetails({
         ))}
       </dl>
       <p className="due-briefing-text">{text}</p>
+      </details>
     </>
   );
 }

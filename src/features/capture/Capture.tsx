@@ -111,7 +111,7 @@ function togglePhrase(current: string, phrase: string): string {
 }
 
 export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }: CaptureProps) {
-  useLang();
+  const lang = useLang();
   const transcriptRef = useRef<HTMLTextAreaElement>(null);
   const quickAssistRef = useRef<HTMLDetailsElement>(null);
   const speakSeqRef = useRef(0);
@@ -292,7 +292,8 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
         </div>
 
         {memory && (
-          <div className="capture-memory-row">
+          <details className="capture-memory-row information-disclosure">
+            <summary>{lang === 'hi' ? 'पिछली मुलाक़ातें देखें' : 'View previous visits'}</summary>
             <PatientMemoryCard
               memory={memory}
               compact
@@ -300,7 +301,7 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
               onSpeak={voice ? handleSpeakMemory : undefined}
               onStopSpeak={voice ? handleStopSpeakMemory : undefined}
             />
-          </div>
+          </details>
         )}
 
         <details ref={quickAssistRef} className="capture-quick-assist">

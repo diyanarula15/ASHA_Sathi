@@ -24,7 +24,7 @@
 .claims-header input {
   box-sizing: border-box;
   width: min(100%, 210px);
-  min-height: 46px;
+  min-height: 56px;
   padding: 8px 12px;
   font: inherit;
   font-size: var(--fs-sm);
@@ -118,6 +118,7 @@
 .claims-records { display: grid; gap: 12px; margin: 26px 0 0; min-width: 0; }
 .claims-records-title { margin: 0; font-size: var(--fs-title); font-weight: 600; }
 .claims-filter-group { display: grid; gap: 6px; min-width: 0; }
+.claims-filters .claims-filter-group { margin-top: 12px; }
 .claims-filter-label { font-size: 13px; font-weight: 550; color: var(--color-muted); }
 .claims-filter-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .claims-chip {

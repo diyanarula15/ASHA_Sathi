@@ -21,6 +21,7 @@ import { DraftSwitchDialog } from '../components/DraftSwitchDialog';
 import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { PatientHeader } from '../components/PatientHeader';
+import { LanguageToggle } from '../components/PrefToggles';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { WireLogo } from '../components/WireLogo';
 import { VoiceAssistant } from '../features/assistant/VoiceAssistant';
@@ -460,7 +461,8 @@ export default function App({
             onStartFollowUp={(beneficiary, task) => { setAssistantOpen(false); startFollowUpTask(beneficiary, task); }}
             vocabulary={activeVocabulary}
           />}
-          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={20} /><span className="sr-only">{hi.settings}</span></button>}</div>
+          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={20} /><span className="sr-only">{hi.settings}</span></button>}
+          <LanguageToggle /></div>
         </div>
         <p className="header-meta">
           <span>{formatDate(today)}</span>

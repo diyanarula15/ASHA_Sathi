@@ -42,7 +42,7 @@ export function Settings({
   simulatedOffline, pendingSync, settingsWriteFailed, onToggleOffline, capabilities, consent, onRevoke, onAnm, onReset,
   vocabulary, beneficiaries, repository, voice, onGrantConsent,
 }: SettingsProps) {
-  useLang();
+  const lang = useLang();
   const profile = useProfile();
   const localSpeech = useSyncExternalStore(subscribeLocalSpeech, getLocalSpeechStatus, getLocalSpeechStatus);
   const persisted = useSyncExternalStore(
@@ -67,7 +67,7 @@ export function Settings({
             <h2>{hi.appearanceHeading}</h2>
             <p className="small muted">{hi.appearanceHelp}</p>
           </div>
-          <PrefToggles />
+          <PrefToggles showLanguage={false} />
         </div>
       </section>
 
@@ -102,12 +102,6 @@ export function Settings({
             ? hi.speechLocalSupported
             : capabilities.recognitionSupported ? hi.speechSupported : hi.speechUnsupported}
         </p>
-        <p className="small muted">
-          {capabilities.recognition === 'local' ? hi.speechLocalHelp : hi.speechHelp}
-        </p>
-        {localSpeech.state === 'ready' && localSpeech.model && (
-          <p className="small muted" data-testid="speech-local-model">{hi.speechActiveModel(localSpeech.model)}</p>
-        )}
         {localSpeech.state === 'loading' && (
           <p className="small muted"><Loader label={hi.speechLoading} variant="wireframe" /></p>
         )}
@@ -120,6 +114,13 @@ export function Settings({
             {hi.speechRecheck}
           </PrimaryButton>
         )}
+        <details className="information-disclosure">
+          <summary>{lang === 'hi' ? 'आवाज़ की जानकारी' : 'About voice'}</summary>
+          <p className="small muted">{capabilities.recognition === 'local' ? hi.speechLocalHelp : hi.speechHelp}</p>
+          {localSpeech.state === 'ready' && localSpeech.model && (
+            <p className="small muted" data-testid="speech-local-model">{hi.speechActiveModel(localSpeech.model)}</p>
+          )}
+        </details>
       </section>
 
       <section className="settings-section">

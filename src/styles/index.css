@@ -77,7 +77,8 @@ body { margin: 0; font-size: 16.5px; line-height: 1.6; background: var(--color-c
 :root { --fs-xs: 13.5px; --fs-sm: 15px; --fs-body: 16.5px; --fs-lg: 18px; --fs-title: 19.5px; --fs-h1: 30px; --fs-display: 40px; }
 :lang(en) { letter-spacing: -0.005em; }
 :root[lang="en"] h1, :root[lang="en"] .signin-wordmark { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.02em; }
-:root[lang="en"] .english, :root[lang="en"] .nav-english { display: none; }
+/* Headings already follow the selected language; avoid repeating their English translation. */
+.english, .nav-english { display: none; }
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 button, textarea, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
@@ -159,6 +160,10 @@ h2 { font-size: var(--fs-title); font-weight: 600; line-height: 1.35; letter-spa
 .pref-toggle:hover { background: var(--color-raised); }
 .pref-toggle:active { transform: scale(.9); }
 .pref-toggle-glyph { font-size: 17px; font-weight: 650; line-height: 1; }
+.header-actions > .language-toggle { border: 1px solid var(--color-border); background: var(--color-surface); flex-shrink: 0; }
+.information-disclosure { margin-top: 10px; }
+.information-disclosure > summary { cursor: pointer; color: var(--color-ink); font-weight: 650; padding: 10px 0; min-height: 44px; }
+.information-disclosure > summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 .main-content { padding: 10px 16px 28px; }
 .main-content > * { min-width: 0; }
 
@@ -349,7 +354,7 @@ textarea::placeholder { color: var(--color-muted); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (max-width: 359px) {
   .brand-row { flex-wrap: wrap; row-gap: 6px; }
-  .brand { min-width: 140px; }
+  .brand { min-width: 0; }
   .app-header { padding-inline: 10px; }
   .main-content { padding-inline: 10px; }
   .brand-person { font-size: 16.5px; }

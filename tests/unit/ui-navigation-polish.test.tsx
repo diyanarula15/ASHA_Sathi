@@ -79,8 +79,8 @@ describe('Header wireframe home logo & Today mobile-first decluttering', () => {
     fireEvent.click(homeButton());
     expect(screen.getByRole('heading', { level: 1, name: hi.todayHeading })).toBeInTheDocument();
 
-    // Settings houses Language & Theme controls (removed from main app header)
-    expect(screen.queryByRole('button', { name: hi.switchLanguage })).not.toBeInTheDocument();
+    // Language remains one tap away in the header, including from Settings.
+    expect(screen.getByRole('button', { name: hi.switchLanguage })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: hi.settings }));
     expect(screen.getByRole('button', { name: hi.switchLanguage })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /ANM डेमो/ }));
