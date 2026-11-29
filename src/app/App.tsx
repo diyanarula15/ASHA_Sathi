@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { isFinalReviewEligible } from '../domain/confirmation';
 import { dateInTimeZone, systemClock, type Clock } from '../domain/clock';
+import { selectDailyBriefing } from '../domain/dailyBriefing';
+import type { Beneficiary, CorrectionRequest, FollowUpDraftLink, Visit, VocabularySnapshot } from '../domain/types';
+import { selectActiveVocabulary, vocabularyScopeFor } from '../domain/vocabulary';
 import { createBeneficiaries } from '../fixtures/beneficiaries';
 import type { LocalVisitRepository } from '../services/persistence/contracts';
 import { createLocalVisitRepository } from '../services/persistence/localRepository';
 import { createSyncRunner, type RemoteVisitAdapter, type SyncState } from '../services/sync';
 import { detectSpeechCapabilities, subscribeSpeechCapabilities } from '../services/speech/capabilities';
-import { createBrowserRecognizer } from '../services/speech/recognition';
+import { createPreferredRecognizer } from '../services/speech/preferredRecognizer';
+import { getLocalSpeechStatus, localCaptureSupported } from '../services/speech/localStatus';
 import { createBrowserSpeechSynthesis } from '../services/speech/synthesis';
 import type { SpeechSynthesisProvider } from '../services/speech/contracts';
 import { BottomNav, type Tab } from '../components/BottomNav';
@@ -16,6 +21,7 @@ import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { PatientHeader } from '../components/PatientHeader';
 import { PrimaryButton } from '../components/PrimaryButton';
+import { VoiceAssistant } from '../features/assistant/VoiceAssistant';
 import { Capture } from '../features/capture/Capture';
 import { ConfirmationScreen } from '../features/confirmation/ConfirmationScreen';
 import { CorrectionScreen } from '../features/confirmation/CorrectionScreen';
@@ -28,7 +34,7 @@ import { FinalReview } from '../features/visit-review/FinalReview';
 import { SessionReceipt } from '../features/visit-review/SessionReceipt';
 import { VisitHistory } from '../features/visit-review/VisitHistory';
 import { createVisitController } from '../features/visit-workflow/controller';
-import type { VisitController, WorkflowPersistenceError } from '../features/visit-workflow/contracts';
+import type { VisitController, VisitWorkflowPhase, WorkflowPersistenceError } from '../features/visit-workflow/contracts';
 import { createVoiceCapture } from '../features/voice/voiceCapture';
 import type { VoiceCapture } from '../features/voice/contracts';
 import { formatDate, hi } from '../i18n';
@@ -42,6 +48,10 @@ import { useConnectivity } from './useConnectivity';
 import '../styles/workflow.css';
 
 type Page = Tab | 'settings' | 'anm' | 'visit';
+type PendingSwitchAction =
+  | { kind: 'beneficiary'; id: string }
+  | { kind: 'correction'; visit: Visit; request: CorrectionRequest }
+  | { kind: 'follow_up'; beneficiary: Beneficiary; task: FollowUpDraftLink };
 type Props = {
   clock?: Clock;
   controller?: VisitController;
@@ -54,6 +64,10 @@ const idleSync: SyncState = { running: false, error: null };
 const subscribeNoop = () => () => {};
 const noSnapshot = () => null;
 const getIdleSync = () => idleSync;
+const ASSISTANT_BLOCKED_PHASES = new Set<VisitWorkflowPhase>([
+  'confirming', 'correcting', 'asking_missing', 'manual_field_entry',
+  'consent_required', 'finalizing', 'finalized',
+]);
 // A function, not a module-level map, so the text follows the interface language at render time.
 function persistenceErrorText(error: WorkflowPersistenceError): string {
   const texts: Record<WorkflowPersistenceError, string> = {
@@ -71,23 +85,42 @@ export default function App({
 }: Props) {
   const [repository] = useState(() => suppliedRepository ?? (suppliedController ? undefined : createLocalVisitRepository({ clock })));
   const persisted = useSyncExternalStore(repository?.subscribe ?? subscribeNoop, repository?.getSnapshot ?? noSnapshot);
+  const profile = useProfile();
+  const vocabularyScope = vocabularyScopeFor(profile);
+  const activeVocabulary = useMemo(() => selectActiveVocabulary(persisted, vocabularyScope), [persisted, vocabularyScope]);
+  const profileRef = useRef(profile);
+  const vocabRef = useRef<VocabularySnapshot>(activeVocabulary);
+  const getCurrentVocabulary = () => (
+    repository
+      ? selectActiveVocabulary(repository.getSnapshot(), vocabularyScopeFor(profileRef.current))
+      : vocabRef.current
+  );
   const [runner] = useState(() => repository && createSyncRunner({ repository, clock, remote, isOnline: () => navigator.onLine }));
   const sync = useSyncExternalStore(runner?.subscribe ?? subscribeNoop, runner?.getState ?? getIdleSync);
   const [synthesis] = useState(() => suppliedSynthesis ?? createBrowserSpeechSynthesis());
   // The controller is created before the voice capture that depends on it, so it reaches voice through this ref.
   const voiceRef = useRef<VoiceCapture | null>(null);
   const [controller] = useState(() => suppliedController ?? createVisitController({
-    clock, persistence: repository, cancelSpeech: () => { synthesis.cancel(); voiceRef.current?.cancel(); },
+    clock,
+    persistence: repository,
+    cancelSpeech: () => { synthesis.cancel(); voiceRef.current?.cancel(); },
+    getVocabulary: getCurrentVocabulary,
   }));
   const workflow = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   useLang(); // re-render the whole tree when the interface language changes
-  const profile = useProfile();
   const [memoryBeneficiaries] = useState(() => repository ? [] : createBeneficiaries(clock));
   const beneficiaries = persisted?.beneficiaries ?? memoryBeneficiaries;
   const savedVisits = persisted?.savedVisits ?? [];
   const [page, setPage] = useState<Page>('today');
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [historyMonth, setHistoryMonth] = useState<string | undefined>(undefined);
+  const today = dateInTimeZone(clock());
+  const [claimMonth, setClaimMonth] = useState(() => today.slice(0, 7));
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantConsent, setAssistantConsent] = useState(false);
+  const [speakingBriefing, setSpeakingBriefing] = useState(false);
+  const briefingSpeakIdRef = useRef(0);
+  const [pendingAction, setPendingAction] = useState<PendingSwitchAction | null>(null);
   const [actionDialog, setActionDialog] = useState<'reset' | 'discard' | null>(null);
   const [memoryOffline, setMemoryOffline] = useState(false);
   const [settingsWriteFailed, setSettingsWriteFailed] = useState(false);
@@ -100,30 +133,41 @@ export default function App({
   const online = useConnectivity();
   const needsRecovery = repository !== undefined && persisted === null;
   const canSync = online && !simulatedOffline && persisted !== null;
-  const savedVisitCount = savedVisits.length;
-  const closeDialog = useCallback(() => { setPendingId(null); setActionDialog(null); }, []);
-  const dialogOpen = pendingId !== null || actionDialog !== null;
+  const outboxSignature = (persisted?.outbox ?? []).map((item) => `${item.visitId}:${item.revision}`).join('|');
+  const undeliveredCorrectionCount = (persisted?.correctionRequests ?? []).filter((req) => !req.deliveredToLocal).length;
+  const closeDialog = useCallback(() => { setPendingAction(null); setActionDialog(null); }, []);
+  const dialogOpen = pendingAction !== null || actionDialog !== null;
   const inVisit = page === 'visit' && workflow.engine !== null;
   const selected = workflow.beneficiary;
   const [voice] = useState(() => suppliedVoice ?? createVoiceCapture({
-    recognizer: createBrowserRecognizer(),
+    recognizer: createPreferredRecognizer(),
     synthesis,
     controller,
     // The recognizer polls this and ends the session with 'offline', keeping heard text as recovered text.
-    isOnline: () => navigator.onLine && !liveRef.current.simulatedOffline,
+    isOnline: () => !liveRef.current.simulatedOffline && (navigator.onLine || (localCaptureSupported() && getLocalSpeechStatus().state === 'ready')),
     capabilities: () => liveRef.current.capabilities,
+    getVocabulary: getCurrentVocabulary,
   }));
+  const voiceState = useSyncExternalStore(voice.subscribe, voice.getState, voice.getState);
+  const briefing = useMemo(() => selectDailyBriefing(persisted, today), [persisted, today]);
   // Speech output goes through the voice capture so the microphone is always stopped before the app speaks.
   const voiceSynthesis = useMemo<SpeechSynthesisProvider>(() => ({ ...synthesis, speak: voice.speak }), [synthesis, voice]);
-  const stopSpeech = () => { synthesis.cancel(); voice.cancel(); };
+  const stopSpeech = useCallback(() => {
+    briefingSpeakIdRef.current += 1;
+    setSpeakingBriefing(false);
+    synthesis.cancel();
+    voice.cancelAssistant?.();
+    voice.cancel();
+  }, [synthesis, voice]);
   const retrySync = () => { void runner?.run(); };
 
   useEffect(() => subscribeSpeechCapabilities(setCapabilities), []);
   useEffect(() => { liveRef.current = { online, simulatedOffline, capabilities }; }, [online, simulatedOffline, capabilities]);
+  useEffect(() => { profileRef.current = profile; vocabRef.current = activeVocabulary; }, [profile, activeVocabulary]);
   useEffect(() => {
     runner?.setOnline(canSync);
     if (canSync) void runner?.run();
-  }, [runner, canSync, savedVisitCount]);
+  }, [runner, canSync, outboxSignature, undeliveredCorrectionCount]);
   useEffect(() => () => runner?.cancel(), [runner]);
   useEffect(() => {
     voiceRef.current = voice;
@@ -139,9 +183,23 @@ export default function App({
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
   }, [repository, workflow.engine, workflow.phase, workflow.persistenceError]);
   useEffect(() => {
-    const cancelOnHide = () => { if (document.hidden) { synthesis.cancel(); voice.cancel(); controller.suspend(); } };
+    const cancelOnHide = () => {
+      if (document.hidden) {
+        briefingSpeakIdRef.current += 1;
+        setSpeakingBriefing(false);
+        synthesis.cancel();
+        voice.cancelAssistant?.();
+        voice.cancel();
+        controller.suspend();
+      }
+    };
     document.addEventListener('visibilitychange', cancelOnHide);
-    return () => { document.removeEventListener('visibilitychange', cancelOnHide); synthesis.cancel(); voice.cancel(); };
+    return () => {
+      document.removeEventListener('visibilitychange', cancelOnHide);
+      synthesis.cancel();
+      voice.cancelAssistant?.();
+      voice.cancel();
+    };
   }, [controller, synthesis, voice]);
 
   const goToday = () => {
@@ -155,27 +213,65 @@ export default function App({
     if (!beneficiary) return;
     if (workflow.phase === 'finalized' && !controller.closeReceipt()) return;
     const { engine } = controller.getSnapshot();
-    if (engine?.visit.beneficiaryId === id) { setPage('visit'); return; }
+    if (engine?.visit.beneficiaryId === id && !workflow.correctionMeta && !workflow.followUpTask) {
+      setPage('visit');
+      return;
+    }
     if (engine) {
       dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setPendingId(id);
+      setPendingAction({ kind: 'beneficiary', id });
       return;
     }
     if (controller.start(beneficiary)) setPage('visit');
   };
+  const startCorrectionTask = (visit: Visit, request: CorrectionRequest) => {
+    stopSpeech();
+    if (workflow.phase === 'finalized' && !controller.closeReceipt()) return;
+    const current = controller.getSnapshot();
+    if (current.engine) {
+      if (current.correctionMeta?.request.id === request.id) {
+        setPage('visit');
+        return;
+      }
+      dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPendingAction({ kind: 'correction', visit, request });
+      return;
+    }
+    if (controller.startCorrection(visit, request)) setPage('visit');
+  };
+  const startFollowUpTask = (beneficiary: Beneficiary, task: FollowUpDraftLink) => {
+    stopSpeech();
+    if (workflow.phase === 'finalized' && !controller.closeReceipt()) return;
+    const current = controller.getSnapshot();
+    if (current.engine) {
+      if (current.followUpTask?.taskId === task.taskId) {
+        setPage('visit');
+        return;
+      }
+      dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPendingAction({ kind: 'follow_up', beneficiary, task });
+      return;
+    }
+    if (controller.startFollowUp(beneficiary, task)) setPage('visit');
+  };
   const openAction = (action: 'reset' | 'discard') => {
     stopSpeech();
+    setAssistantOpen(false);
     dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActionDialog(action);
   };
   const confirmAction = () => {
     stopSpeech();
+    setAssistantOpen(false);
     if (actionDialog === 'reset') {
       runner?.cancel();
       if (!controller.reset()) return;
+      setAssistantConsent(false);
       setMemoryOffline(false);
       setSettingsWriteFailed(false);
       setDetailId(null);
+      setHistoryMonth(undefined);
+      setClaimMonth(dateInTimeZone(clock()).slice(0, 7));
     } else if (!controller.discard()) return;
     closeDialog();
     setPage('today');
@@ -192,9 +288,64 @@ export default function App({
   };
   const showSavedDetails = (id: string) => {
     stopSpeech();
-    controller.closeReceipt();
+    if (workflow.phase === 'finalized') controller.closeReceipt();
+    else controller.suspend();
+    setHistoryMonth(undefined);
     setDetailId(id);
     setPage('visits');
+  };
+
+  const sessionGeneration = repository?.getGeneration?.() ?? 0;
+  const activeClaimMonth = page === 'claim' ? claimMonth : today.slice(0, 7);
+  const currentRoute = page === 'visits' && detailId
+    ? `visits:${detailId}`
+    : inVisit ? `visit:${workflow.context?.sessionId ?? ''}` : page;
+  const assistantEligible = !needsRecovery && page !== 'anm';
+  const clinicalBlocked = inVisit && ASSISTANT_BLOCKED_PHASES.has(workflow.phase);
+  const voiceBusy = Boolean(
+    voiceState.recording && ['connecting', 'listening', 'stopping'].includes(voiceState.recording.status),
+  ) || Boolean(voice.isBusy?.());
+  const assistantDisabled = clinicalBlocked || dialogOpen || voiceBusy;
+  const modalOpen = assistantOpen && assistantEligible && !clinicalBlocked && !dialogOpen;
+  const effectiveVoiceConsent = workflow.consent === 'granted' || assistantConsent ? 'granted' : workflow.consent;
+  const canRequestReview = Boolean(
+    inVisit && workflow.engine && workflow.editingField === null
+    && (workflow.phase === 'review'
+      || (workflow.phase === 'reviewing_optional'
+        && isFinalReviewEligible(workflow.engine)
+        && (workflow.summary?.optionalClarifications.length ?? 0) === 0)),
+  );
+
+  const navigateFromAssistant = (dest: 'today' | 'visits' | 'claim') => {
+    stopSpeech();
+    if (dest === 'today') { goToday(); return; }
+    if (workflow.phase === 'finalized') controller.closeReceipt();
+    else controller.suspend();
+    setDetailId(null);
+    setHistoryMonth(undefined);
+    setPage(dest);
+  };
+  const openReviewFromAssistant = () => {
+    if (!inVisit || !workflow.engine || !workflow.context) return;
+    if (workflow.phase === 'review') { setPage('visit'); return; }
+    if (canRequestReview && controller.continue(workflow.context)) setPage('visit');
+  };
+  const grantAssistantConsent = () => {
+    if (workflow.phase === 'consent_required' && workflow.context) controller.consent('granted', workflow.context);
+    setAssistantConsent(true);
+  };
+  const speakBriefing = (text: string) => {
+    const id = ++briefingSpeakIdRef.current;
+    setSpeakingBriefing(true);
+    void voice.speak({ sessionId: `briefing-${id}`, language: 'hi-IN', text }).then(
+      () => { if (briefingSpeakIdRef.current === id) setSpeakingBriefing(false); },
+      () => { if (briefingSpeakIdRef.current === id) setSpeakingBriefing(false); },
+    );
+  };
+  const stopBriefing = () => {
+    briefingSpeakIdRef.current += 1;
+    setSpeakingBriefing(false);
+    voice.cancel();
   };
 
   const visitScreen = () => {
@@ -203,25 +354,30 @@ export default function App({
       case 'consent_required':
         return <ConsentSheet
           onAllow={() => { if (workflow.context) controller.consent('granted', workflow.context); }}
-          onDecline={() => { if (workflow.context) controller.consent('declined', workflow.context); }}
+          onDecline={() => { setAssistantConsent(false); if (workflow.context) controller.consent('declined', workflow.context); }}
         />;
       case 'extracted': return <ExtractedReview {...props} />;
       case 'confirming': return <ConfirmationScreen {...props} synthesis={voiceSynthesis} voice={voice} />;
       case 'correcting':
       case 'asking_missing':
       case 'manual_field_entry': return <CorrectionScreen {...props} voice={voice} />;
-      case 'reviewing_optional': return <OptionalReview {...props} />;
+      case 'reviewing_optional': return <OptionalReview {...props} voice={voice} />;
       case 'review':
-      case 'finalizing': return <FinalReview {...props} durable={repository !== undefined} />;
+      case 'finalizing': return <FinalReview
+        {...props}
+        durable={repository !== undefined}
+        savedVisits={savedVisits}
+        onClearFollowUpLink={() => { if (workflow.context) controller.clearFollowUpLink(workflow.context); }}
+      />;
       case 'finalized': return <SessionReceipt {...props}
         currentVisit={savedVisits.find(({ id, revision }) => id === workflow.receipt?.visit.id && revision === workflow.receipt?.visit.revision)}
         synthesis={voiceSynthesis} sync={sync} canSync={canSync} onRetry={retrySync}
         onDetails={showSavedDetails} onReturn={goToday} />;
       case 'processing':
-        if (workflow.editingField === 'symptoms' || workflow.editingField === 'medicinesGiven') return <OptionalReview {...props} />;
+        if (workflow.editingField === 'symptoms' || workflow.editingField === 'medicinesGiven') return <OptionalReview {...props} voice={voice} />;
         if (workflow.editingField) return <CorrectionScreen {...props} voice={voice} />;
-        return <Capture {...props} voice={voice} />;
-      default: return <Capture {...props} voice={voice} />;
+        return <Capture {...props} voice={voice} savedVisits={savedVisits} vocabulary={activeVocabulary} />;
+      default: return <Capture {...props} voice={voice} savedVisits={savedVisits} vocabulary={activeVocabulary} />;
     }
   };
 
@@ -234,7 +390,7 @@ export default function App({
             <div className="brand-text">
               <p className="brand-name">{profile ? `${hi.hello}, ${profile.name.split(' ')[0]}` : <span lang="en">{hi.brand}</span>}</p>
               <p className="header-meta">
-                <span>{formatDate(dateInTimeZone(clock()))}</span>
+                <span>{formatDate(today)}</span>
                 <span className="network-status" data-testid="actual-network" role="status">
                   <span className={`network-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
                   <span className="sr-only">{hi.actualNetwork}: </span>{online ? hi.online : hi.offline}
@@ -245,7 +401,32 @@ export default function App({
             </div>
           </div>
           <div className="header-actions"><PrefToggles />
-          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => setPage('settings')}><Icon name="settings" size={22} /><span className="sr-only">{hi.settings}</span></button>}</div>
+          {assistantEligible && <VoiceAssistant
+            open={modalOpen}
+            onOpen={() => { if (!assistantDisabled) { stopSpeech(); setAssistantOpen(true); } }}
+            onClose={() => setAssistantOpen(false)}
+            disabled={assistantDisabled}
+            voice={voice}
+            voiceConsent={effectiveVoiceConsent}
+            onGrantConsent={grantAssistantConsent}
+            beneficiaries={beneficiaries}
+            savedVisits={savedVisits}
+            snapshot={persisted}
+            today={today}
+            activeClaimMonth={activeClaimMonth}
+            inVisit={inVisit}
+            canRequestReview={canRequestReview}
+            sessionGeneration={sessionGeneration}
+            currentRoute={currentRoute}
+            onNavigate={navigateFromAssistant}
+            onSelectPatient={(id) => { setAssistantOpen(false); selectBeneficiary(id); }}
+            onOpenVisitDetail={(visitId) => { setAssistantOpen(false); showSavedDetails(visitId); }}
+            onOpenReview={() => { setAssistantOpen(false); openReviewFromAssistant(); }}
+            onStartCorrection={(visit, req) => { setAssistantOpen(false); startCorrectionTask(visit, req); }}
+            onStartFollowUp={(beneficiary, task) => { setAssistantOpen(false); startFollowUpTask(beneficiary, task); }}
+            vocabulary={activeVocabulary}
+          />}
+          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={22} /><span className="sr-only">{hi.settings}</span></button>}</div>
         </div>
       </header>
       <main ref={mainRef} className="main-content">
@@ -274,20 +455,66 @@ export default function App({
         </div>}
         {page === 'today' && <>
           {workflow.engine && selected && workflow.phase !== 'finalized' && <button type="button" className="resume-banner" onClick={() => setPage('visit')}><Icon name="visits" /><span>{hi.draftResume}<span className="small">{personName(selected.name)} · {hi.house} {selected.householdLabel}</span></span></button>}
-          <DueList beneficiaries={beneficiaries} savedVisits={savedVisits} onSelect={selectBeneficiary} />
+          <DueList
+            beneficiaries={beneficiaries}
+            savedVisits={savedVisits}
+            onSelect={selectBeneficiary}
+            briefing={briefing}
+            speakingBriefing={speakingBriefing}
+            onSpeakBriefing={speakBriefing}
+            onStopBriefing={stopBriefing}
+            snapshot={persisted}
+            today={today}
+            correctionRequests={persisted?.correctionRequests}
+            followUpCompletions={persisted?.followUpCompletions}
+            onStartCorrection={startCorrectionTask}
+            onStartFollowUp={startFollowUpTask}
+            onViewVisit={showSavedDetails}
+            inProgressDraftId={workflow.engine?.visit.id ?? null}
+            inProgressFollowUpTaskId={workflow.followUpTask?.taskId ?? null}
+          />
         </>}
-        {page === 'visits' && <VisitHistory repositorySnapshot={persisted} detailId={detailId} onSelect={setDetailId} sync={sync} canSync={canSync} onRetry={retrySync} />}
-        {page === 'claim' && <MonthlyClaims snapshot={persisted} clock={clock} />}
+        {page === 'visits' && (
+          <VisitHistory
+            key={historyMonth ?? 'all'}
+            repositorySnapshot={persisted}
+            detailId={detailId}
+            onSelect={setDetailId}
+            initialMonth={historyMonth}
+            sync={sync}
+            canSync={canSync}
+            onRetry={retrySync}
+          />
+        )}
+        {page === 'claim' && (
+          <MonthlyClaims
+            snapshot={persisted}
+            clock={clock}
+            month={claimMonth}
+            onMonthChange={setClaimMonth}
+            onOpenDetail={showSavedDetails}
+            sync={sync}
+            canSync={canSync}
+            onRetry={retrySync}
+            onOpenVisits={(month) => {
+              setHistoryMonth(month);
+              setDetailId(null);
+              setPage('visits');
+            }}
+          />
+        )}
         {page === 'settings' && <>
           <button type="button" className="back-button" onClick={() => setPage('today')}><Icon name="back" />{hi.back}</button>
           {profile && <section className="settings-section profile-row" aria-label={hi.signedInAs}>
             <span className="bc-avatar" aria-hidden="true">{profile.name.charAt(0)}</span>
             <span className="profile-text"><strong>{profile.name}</strong><span className="small muted">{hi.ashaId} {profile.ashaId}</span></span>
-            <button type="button" className="button button--secondary profile-signout" onClick={() => { stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
+            <button type="button" className="button button--secondary profile-signout" onClick={() => { setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
           </section>}
           <Settings simulatedOffline={simulatedOffline} onToggleOffline={toggleOffline} settingsWriteFailed={settingsWriteFailed}
-            pendingSync={persisted?.outbox.length} capabilities={capabilities} consent={workflow.consent}
-            onRevoke={() => { stopSpeech(); controller.revokeConsent(); }} onAnm={() => { stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
+            pendingSync={persisted?.outbox.length} capabilities={capabilities} consent={effectiveVoiceConsent}
+            vocabulary={activeVocabulary} beneficiaries={beneficiaries} repository={repository} voice={voice}
+            onGrantConsent={grantAssistantConsent}
+            onRevoke={() => { setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.revokeConsent(); }} onAnm={() => { setAssistantOpen(false); stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
         </>}
         {page === 'anm' && (repository && persisted
           ? <AnmDashboard repository={repository} snapshot={persisted} onReturn={() => { stopSpeech(); setPage('today'); }} onReset={() => openAction('reset')} />
@@ -295,16 +522,23 @@ export default function App({
         </>}
         {page === 'settings' && <aside className="synthetic-disclaimer"><strong>{hi.synthetic} · {hi.prototype}</strong><p>{hi.syntheticDetail}</p></aside>}
       </main>
-      {!needsRecovery && !inVisit && page !== 'anm' && <BottomNav current={page as Tab | 'settings'} onNavigate={(tab) => { setDetailId(null); setPage(tab); }} />}
+      {!needsRecovery && !inVisit && page !== 'anm' && <BottomNav current={page as Tab | 'settings'} onNavigate={(tab) => { stopSpeech(); setDetailId(null); setHistoryMonth(undefined); setPage(tab); }} />}
     </div>
-    {pendingId && selected && <DraftSwitchDialog current={selected} returnFocusTo={dialogTrigger.current} onCancel={closeDialog}
+    {pendingAction && selected && <DraftSwitchDialog current={selected} returnFocusTo={dialogTrigger.current} onCancel={closeDialog}
       error={workflow.persistenceError === 'DISCARD_FAILED' ? persistenceCopy.discardFailed : undefined}
       onResume={() => { closeDialog(); setPage('visit'); }} onDiscard={() => {
-        const beneficiary = beneficiaries.find((item) => item.id === pendingId);
+        const nextAction = pendingAction;
         stopSpeech();
         if (!controller.discard()) return;
         closeDialog();
-        if (beneficiary && controller.start(beneficiary)) setPage('visit');
+        if (nextAction.kind === 'beneficiary') {
+          const beneficiary = beneficiaries.find((item) => item.id === nextAction.id);
+          if (beneficiary && controller.start(beneficiary)) setPage('visit');
+        } else if (nextAction.kind === 'correction') {
+          if (controller.startCorrection(nextAction.visit, nextAction.request)) setPage('visit');
+        } else if (controller.startFollowUp(nextAction.beneficiary, nextAction.task)) {
+          setPage('visit');
+        }
       }} />}
     {actionDialog && <ConfirmActionDialog title={actionDialog === 'reset' ? hi.resetTitle : hi.discardTitle}
       description={actionDialog === 'reset' ? repository ? hi.resetHelp : hi.resetMemoryHelp : hi.discardHelp}

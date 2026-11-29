@@ -2,9 +2,11 @@ import { useId, useRef, useState, useSyncExternalStore, type PointerEvent, type 
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { StatusLabel } from '../../components/StatusLabel';
 import { Icon } from '../../components/Icon';
+import { useLang } from '../../i18n/locale';
 import { failureMessage, voiceCopy } from '../../i18n/voice';
 import type { RecordingSnapshot } from '../../services/speech/contracts';
 import type { ListeningContext, VoiceCapture, VoiceCaptureState } from './contracts';
+import { getLocalSpeechStatus, subscribeLocalSpeech } from '../../services/speech/localStatus';
 import '../../styles/voice.css';
 
 type Props = {
@@ -44,21 +46,47 @@ function formatElapsed(elapsedMs: number): string {
 const HOLD_MS = 450;   // shorter presses are taps: recording continues hands-free
 const LOCK_PX = 64;    // slide this far up while holding to lock
 
-function statusText(recording: RecordingSnapshot | null): string {
+function statusText(recording: RecordingSnapshot | null, reconnecting: boolean): string {
   switch (recording?.status) {
-    case 'connecting': return voiceCopy.connecting;
+    case 'connecting': return reconnecting ? voiceCopy.recording : voiceCopy.connecting;
     case 'listening': return voiceCopy.recording;
     case 'stopping': return voiceCopy.processing;
     default: return '';
   }
 }
 
+function buildBrowserAlternatives(recording: RecordingSnapshot | null): string[] {
+  if (!recording || recording.provider !== 'browser' || !recording.alternatives?.length) return [];
+  const entries = recording.alternatives;
+  const primary = entries.map((entry) => entry.texts[0]?.trim() ?? '');
+  const baseline = recording.finalText.trim();
+  const candidates: string[] = [];
+  const seen = new Set<string>(baseline ? [baseline] : []);
+  for (let altIdx = 1; altIdx <= 2; altIdx += 1) {
+    for (let segIdx = 0; segIdx < entries.length; segIdx += 1) {
+      const alt = entries[segIdx]?.texts[altIdx]?.trim();
+      if (!alt || alt === primary[segIdx]) continue;
+      const combined = primary.map((text, index) => (index === segIdx ? alt : text)).filter(Boolean).join(' ').trim();
+      if (combined && !seen.has(combined)) {
+        seen.add(combined);
+        candidates.push(combined);
+        if (candidates.length >= 2) return candidates;
+      }
+    }
+  }
+  return candidates;
+}
+
 export function MicControl({ voice, context, label, onRecovered, disabled = false, recoveryOnly = false }: Props) {
+  useLang();
   const state: VoiceCaptureState = useSyncExternalStore(voice.subscribe, voice.getState, voice.getState);
+  const localSpeech = useSyncExternalStore(subscribeLocalSpeech, getLocalSpeechStatus, getLocalSpeechStatus);
   const reasonId = useId();
   const ours = isSameContext(state.listening, context);
   const recording = ours ? state.recording : null;
   const status = recording?.status ?? 'idle';
+  const reconnecting = status === 'connecting' && !!recording
+    && (recording.runCount > 1 || !!recording.finalText || !!recording.interimText);
   const active = status === 'connecting' || status === 'listening' || status === 'stopping';
   const reason = state.availability === 'available' ? null : voiceCopy.unavailable[state.availability];
   const unavailable = reason !== null;
@@ -66,11 +94,13 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
 
   // Press-and-hold: a tap records hands-free; holding records until release unless slid up onto the lock.
   const [hold, setHold] = useState<{ y: number; at: number; dy: number; locked: boolean } | null>(null);
-  // True only between a press that started recording and the click that browsers fire right after it.
+  // True only between a press that started recording and the synthetic click that mobile browsers fire right after it.
   const pressStarted = useRef(false);
+  const pressEndedAt = useRef(0);
   const canStart = !active && !unavailable && !disabled;
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     pressStarted.current = false;
+    pressEndedAt.current = 0;
     if (!canStart || event.button !== 0 || !(event.target as Element).closest('.mic-control-button')) return;
     if (!voice.start(context)) return;
     pressStarted.current = true;
@@ -83,21 +113,27 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
     if (dy <= -LOCK_PX) { navigator.vibrate?.(12); setHold({ ...hold, dy, locked: true }); } else setHold({ ...hold, dy });
   };
   const onPointerUp = () => {
-    setTimeout(() => { pressStarted.current = false; }, 0);
+    if (pressStarted.current) pressEndedAt.current = Date.now();
     if (!hold) return;
     // An unlocked hold ends on release even if permission/service startup is pending.
     if (!hold.locked && Date.now() - hold.at >= HOLD_MS && (status === 'listening' || status === 'connecting')) voice.stop();
     setHold(null);
   };
   const holding = hold !== null && !hold.locked && active;
-  // The click that ends that press must not reach the stop button that replaced the mic under the finger.
-  const fromPress = () => { const was = pressStarted.current; pressStarted.current = false; return was; };
+  // The synthetic click that ends that press must not reach the stop/cancel button that replaced the mic under the finger.
+  const fromPress = () => {
+    const was = pressStarted.current;
+    pressStarted.current = false;
+    const endedAt = pressEndedAt.current;
+    pressEndedAt.current = 0;
+    return was && (endedAt === 0 || Date.now() - endedAt < 1000);
+  };
 
   let action: ReactNode;
   if (holding) {
     action = <span className="mic-control-button mic-control-button--held" aria-hidden="true"><Icon name="mic" size={44} /></span>;
   } else if (active && recording) {
-    if (status === 'connecting') {
+    if (status === 'connecting' && !reconnecting) {
       action = (
         <button type="button" className="mic-control-button mic-control-button--stop" onClick={() => { if (!fromPress()) voice.cancel(); }}>
           <span className="mic-control-square" aria-hidden="true" />
@@ -109,11 +145,11 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
         <button
           type="button"
           className="mic-control-button mic-control-button--stop"
-          disabled={status !== 'listening' || disabled}
-          onClick={() => { if (!fromPress()) voice.stop(); }}
+          disabled={disabled}
+          onClick={() => { if (!fromPress()) { if (status === 'stopping') voice.cancel(); else voice.stop(); } }}
         >
           <span className="mic-control-square" aria-hidden="true" />
-          <span>{voiceCopy.stop}</span>
+          <span>{status === 'stopping' ? voiceCopy.cancel : voiceCopy.stop}</span>
         </button>
       );
     }
@@ -149,33 +185,49 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   );
   if (recoveryOnly) return recovery || null;
 
+  const localLabel = localSpeech.model ? voiceCopy.localEngineWithModel(localSpeech.model) : voiceCopy.localEngine;
+  const showFallbackTip = localSpeech.state === 'unavailable'
+    && state.recording?.provider !== 'local'
+    && state.availability === 'available';
+  const alternatives = !active && onRecovered ? buildBrowserAlternatives(recording) : [];
+
   return (
     <div className="mic-control" data-state={status}>
+      <p className="small muted" data-testid="speech-engine">
+        {state.recording?.provider === 'local' ? localLabel
+          : state.recording?.provider === 'browser' ? voiceCopy.browserEngine
+          : localSpeech.state === 'ready' ? localLabel
+          : localSpeech.state === 'loading'
+            ? (state.availability === 'unsupported' ? voiceCopy.modelLoadingNoFallback : voiceCopy.modelLoading)
+          : voiceCopy.browserEngine}
+      </p>
+      {showFallbackTip && (
+        <p className="small muted mic-control-fallback-tip">{voiceCopy.browserFallbackTip}</p>
+      )}
       <div className="mic-control-stage" onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp} onPointerCancel={() => { if (hold) { voice.cancel(); setHold(null); } }} onContextMenu={(event) => { if (hold) event.preventDefault(); }}>
+        onPointerUp={onPointerUp} onPointerCancel={() => { if (hold && !hold.locked) voice.cancel(); if (hold) setHold(null); pressStarted.current = false; pressEndedAt.current = 0; }} onContextMenu={(event) => { if (hold) event.preventDefault(); }}>
         {holding && <span className="mic-control-lockrail" aria-hidden="true" style={{ transform: `translateY(${hold.dy}px)` }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 15 6-6 6 6" /></svg>
         </span>}
-        {status === 'listening' && <span className="mic-control-ring" aria-hidden="true" />}
+        {(status === 'listening' || reconnecting) && <span className="mic-control-ring" aria-hidden="true" />}
         {action}
       </div>
       <p className="mic-control-hint" aria-hidden={active ? undefined : 'true'}>
-        {holding ? voiceCopy.holdHint : active ? (status === 'listening' ? voiceCopy.locked : '') : unavailable ? '' : voiceCopy.tapHint}
+        {holding ? voiceCopy.holdHint : active ? ((status === 'listening' || reconnecting) ? voiceCopy.locked : '') : unavailable ? '' : voiceCopy.tapHint}
       </p>
 
-      {status === 'listening' && recording && (
-        <>
-          <p className="mic-control-elapsed">{formatElapsed(recording.elapsedMs)}</p>
-          {recording.soundDetected !== null && (
-            <StatusLabel tone={recording.soundDetected ? 'teal' : 'neutral'}>
-              {recording.soundDetected ? voiceCopy.soundOn : voiceCopy.soundOff}
-            </StatusLabel>
-          )}
-        </>
+      {(status === 'listening' || reconnecting || status === 'stopping') && recording && (
+        <p className="mic-control-elapsed">{formatElapsed(recording.elapsedMs)}</p>
       )}
 
-      {(status === 'listening' || status === 'stopping') && recording && (
+      {(status === 'listening' || reconnecting) && recording && recording.soundDetected !== null && (
+        <StatusLabel tone={recording.soundDetected ? 'teal' : 'neutral'}>
+          {recording.soundDetected ? voiceCopy.soundOn : voiceCopy.soundOff}
+        </StatusLabel>
+      )}
+
+      {(status === 'listening' || reconnecting || status === 'stopping') && recording && (
         <p className="mic-control-transcript" data-testid="mic-transcript">
           {recording.finalText || recording.interimText ? (
             <>
@@ -183,14 +235,16 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
               {recording.interimText && <span className="mic-control-interim"> {recording.interimText}</span>}
             </>
           ) : (
-            <span className="mic-control-placeholder">{voiceCopy.listening}</span>
+            <span className="mic-control-placeholder">
+              {status === 'stopping' && recording.provider === 'local' ? voiceCopy.localProcessing : voiceCopy.listening}
+            </span>
           )}
         </p>
       )}
 
       {/* The only live region: final status messages, never interim words. */}
       <p className="mic-control-status" role="status" aria-live="polite">
-        {failed ? failureMessage(recording?.error?.code) : statusText(recording)}
+        {failed ? failureMessage(recording?.error?.code) : statusText(recording, reconnecting)}
       </p>
 
       {reason !== null && !active && (
@@ -198,6 +252,25 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
       )}
 
       {recovery}
+
+      {alternatives.length > 0 && onRecovered && (
+        <details className="mic-control-alternatives">
+          <summary>{voiceCopy.alternativesTitle}</summary>
+          <div className="mic-control-alt-list">
+            {alternatives.map((alt) => (
+              <button
+                key={alt}
+                type="button"
+                className="mic-control-alt-btn"
+                disabled={disabled}
+                onClick={() => onRecovered(alt)}
+              >
+                {alt}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
 
       {ours && state.failures >= 2 && (
         <p className="mic-control-emphasis">{voiceCopy.manualEmphasis}</p>

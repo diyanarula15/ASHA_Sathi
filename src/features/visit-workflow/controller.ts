@@ -2,17 +2,21 @@ import { systemClock } from '../../domain/clock';
 import { createWorkingDraft } from '../../domain/draft';
 import {
   acknowledgeFinalReview, beginConfirmation, beginParseRequest, beginTargetedParseRequest,
-  cancelParseRequest, freezeClone, getNextRequiredField, getOptionalClarifications,
-  getRecordFingerprint, getRecordStatusSummary, getSaveEligibility, initializeEngine,
-  isFinalReviewEligible, replaceFieldCandidate, resolveOptionalFinding, respondToConfirmation,
-  tryApplyParseResult, tryApplyTargetedParseResult, updateNotes, type EngineState,
+  cancelParseRequest, createCorrectionWorkingVisit, freezeClone, getNextRequiredField,
+  getOptionalClarifications, getRecordFingerprint, getRecordStatusSummary, getSaveEligibility,
+  initializeEngine, isCurrentFieldConfirmed, isFinalReviewEligible, replaceFieldCandidate,
+  resolveOptionalFinding, respondToConfirmation, tryApplyParseResult, tryApplyTargetedParseResult,
+  updateNotes, type EngineState,
 } from '../../domain/confirmation';
-import { REQUIRED_FIELD_ORDER, type ClinicalField, type RequiredField } from '../../domain/engineContracts';
-import type { Field, Visit } from '../../domain/types';
+import { REQUIRED_FIELD_ORDER, type ClinicalField, type ParseContext, type RequiredField } from '../../domain/engineContracts';
+import type {
+  CorrectionField, Field, FieldResolution, Visit, VocabularySnapshot,
+} from '../../domain/types';
 import { parseTargetedField, parseVisit } from '../../domain/parser/parseVisit';
 import { prepareRecordFinalization } from '../../domain/process';
 import { evaluateProvisionalReview } from '../../domain/rules';
-import { isUTCInstant } from '../../domain/date';
+import { isISODate, isUTCInstant } from '../../domain/date';
+import { sameEncounterIdentity } from '../../services/persistence/schema';
 import { createInMemoryVisitRepository } from '../../services/persistence/sessionRepository';
 import type { PersistedWorkingDraft } from '../../services/persistence/contracts';
 import type {
@@ -36,10 +40,91 @@ function required(field: ClinicalField): field is RequiredField {
 function initialSnapshot(consent: VoiceConsent = 'unknown'): VisitWorkflowSnapshot {
   return freezeClone({
     phase: 'idle', beneficiary: null, engine: null, context: null, consent,
-    transcriptInput: '', submittedTranscript: '', inputMode: 'typed', editingField: null,
+    transcriptInput: '', submittedTranscript: '', appendTranscript: false, inputMode: 'typed', editingField: null,
     correctionAttempts: { bp: 0, monthsPregnant: 0, followUpDate: 0 },
     rejectedConfirmation: false, error: null, persistenceError: null, review: null, summary: null,
     eligibility: { eligible: false, reasons: [] }, receipt: null,
+    correctionMeta: null, followUpTask: null, staleFollowUpRecovery: false,
+  });
+}
+
+function canonicalValueKey(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalValueKey).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    return `{${Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalValueKey(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
+}
+
+function sameFieldValue(left: unknown, right: unknown): boolean {
+  return canonicalValueKey(left) === canonicalValueKey(right);
+}
+
+type CorrectionMetaState = NonNullable<VisitWorkflowSnapshot['correctionMeta']>;
+
+function setResolution(
+  meta: CorrectionMetaState,
+  field: CorrectionField,
+  resolution: FieldResolution,
+): CorrectionMetaState {
+  if (!meta.request.fields.includes(field)) return meta;
+  return { ...meta, resolutions: { ...meta.resolutions, [field]: resolution } };
+}
+
+function clearResolution(meta: CorrectionMetaState, field: CorrectionField): CorrectionMetaState;
+function clearResolution(meta: CorrectionMetaState | null, field: CorrectionField): CorrectionMetaState | null;
+function clearResolution(meta: CorrectionMetaState | null, field: CorrectionField): CorrectionMetaState | null {
+  if (!meta || !(field in meta.resolutions)) return meta;
+  const nextResolutions = { ...meta.resolutions };
+  delete nextResolutions[field];
+  return { ...meta, resolutions: nextResolutions };
+}
+
+function applyOptionalEditResolution(
+  meta: CorrectionMetaState | null,
+  field: ClinicalField,
+  nextField: Field<unknown>,
+  resolvedAt: string,
+): CorrectionMetaState | null {
+  if (!meta || !meta.request.fields.includes(field) || required(field)) return meta;
+  const sourceField = meta.sourceVisit[field];
+  if (nextField.state === 'ambiguous' || nextField.state === 'invalid') {
+    return clearResolution(meta, field);
+  }
+  const valueChanged = !sameFieldValue(nextField.value, sourceField.value);
+  const versionChanged = nextField.version !== sourceField.version;
+  if (!valueChanged && !versionChanged) return clearResolution(meta, field);
+  if (nextField.state === 'missing' && nextField.findings?.some((f) => f.status === 'unresolved') && !valueChanged) {
+    return setResolution(meta, field, {
+      field,
+      kind: 'kept_unknown',
+      explanation: nextField.evidence.join(' / ') || 'Kept unknown',
+      resolvedAt,
+    });
+  }
+  if (nextField.state === 'needs_confirmation' || valueChanged) {
+    return setResolution(meta, field, {
+      field,
+      kind: 'edited',
+      explanation: nextField.evidence.join(' / ') || 'Edited & confirmed',
+      resolvedAt,
+    });
+  }
+  return clearResolution(meta, field);
+}
+
+function fieldChangedFromSource(visit: Visit, sourceVisit: Visit, field: CorrectionField): boolean {
+  if (field === 'notes') return visit.notes.trim() !== sourceVisit.notes.trim();
+  return !sameFieldValue(visit[field].value, sourceVisit[field].value);
+}
+
+function areCorrectionResolutionsComplete(meta: CorrectionMetaState, visit: Visit): boolean {
+  return meta.request.fields.every((field) => {
+    const res = meta.resolutions[field];
+    if (!res || !res.explanation.trim() || !isUTCInstant(res.resolvedAt)) return false;
+    if (fieldChangedFromSource(visit, meta.sourceVisit, field) && res.kind !== 'edited') return false;
+    return true;
   });
 }
 
@@ -72,12 +157,55 @@ function recoveredVisit(visit: Visit): Visit {
   };
 }
 
+/** For correction drafts on reload, keep carried-forward unchanged non-requested confirmations intact. */
+function recoveredCorrectionVisit(
+  draftVisit: Visit,
+  sourceVisit: Visit,
+  requestedFields: readonly CorrectionField[],
+): Visit {
+  const recoverField = <T>(name: ClinicalField): Field<T> => {
+    const draftField = draftVisit[name] as Field<T>;
+    const sourceField = sourceVisit[name] as Field<T>;
+    const isRequested = requestedFields.includes(name);
+    const unmodifiedPreconfirmed = !isRequested
+      && sourceField.state === 'confirmed'
+      && draftField.state === 'confirmed'
+      && draftField.version === sourceField.version
+      && draftField.confirmedVersion === sourceField.confirmedVersion
+      && draftField.confirmedAt === sourceField.confirmedAt
+      && sameFieldValue(draftField.value, sourceField.value);
+    return unmodifiedPreconfirmed ? draftField : requireReconfirmation(draftField);
+  };
+  return {
+    ...draftVisit,
+    bp: recoverField('bp'),
+    monthsPregnant: recoverField('monthsPregnant'),
+    followUpDate: recoverField('followUpDate'),
+    symptoms: recoverField('symptoms'),
+    medicinesGiven: recoverField('medicinesGiven'),
+  };
+}
+
 type DraftContent = Omit<PersistedWorkingDraft, 'updatedAt'>;
 
 function draftContent(snapshot: VisitWorkflowSnapshot, step: PersistedWorkingDraft['step']): DraftContent | null {
   if (!snapshot.engine || snapshot.phase === 'finalizing' || snapshot.phase === 'finalized') return null;
-  const { transcriptInput, submittedTranscript, inputMode } = snapshot;
-  return { visit: snapshot.engine.visit, transcriptInput, submittedTranscript, inputMode, step };
+  const { transcriptInput, submittedTranscript, inputMode, correctionMeta, followUpTask } = snapshot;
+  return {
+    visit: snapshot.engine.visit,
+    transcriptInput,
+    submittedTranscript,
+    inputMode,
+    step,
+    ...(correctionMeta ? {
+      correction: {
+        requestId: correctionMeta.request.id,
+        targetRevision: correctionMeta.sourceVisit.revision,
+        resolutions: correctionMeta.resolutions,
+      },
+    } : {}),
+    ...(!correctionMeta && followUpTask ? { followUpTask } : {}),
+  };
 }
 
 function durableClinicalFingerprint(visit: Visit): string {
@@ -92,7 +220,11 @@ export function createVisitController(dependencies: VisitControllerDependencies 
   const clock = dependencies.clock ?? systemClock;
   const createId = dependencies.createId ?? (() => crypto.randomUUID());
   const parser = dependencies.parser ?? { full: parseVisit, targeted: parseTargetedField };
-  const { persistence } = dependencies;
+  const { persistence, getVocabulary } = dependencies;
+  const resolveVocabulary = (supplied?: VocabularySnapshot): VocabularySnapshot | undefined => {
+    const chosen = supplied ?? getVocabulary?.();
+    return chosen ? freezeClone(chosen) : undefined;
+  };
   const repository = persistence ?? dependencies.repository ?? createInMemoryVisitRepository({ clock });
   const stored = persistence?.getSnapshot();
   const storedDraft = stored?.workingDraft;
@@ -109,14 +241,44 @@ export function createVisitController(dependencies: VisitControllerDependencies 
   if (stored && storedDraft) {
     const beneficiary = stored.beneficiaries.find((item) => item.id === storedDraft.visit.beneficiaryId);
     if (beneficiary) {
-      const engine = initializeEngine(recoveredVisit(storedDraft.visit), createId());
-      snapshot = freezeClone(deriveWorkflow({
-        ...snapshot, beneficiary, engine,
-        phase: snapshot.consent === 'unknown' ? 'consent_required' : draftStep === 'review' ? 'extracted' : 'ready',
-        transcriptInput: storedDraft.transcriptInput, submittedTranscript: storedDraft.submittedTranscript,
-        inputMode: storedDraft.inputMode,
-      }));
-      lastDraftKey = JSON.stringify(draftContent(snapshot, draftStep));
+      if (storedDraft.correction) {
+        const meta = storedDraft.correction;
+        const sourceVisit = stored.savedVisits.find((item) => item.id === storedDraft.visit.id);
+        const openReq = (stored.correctionRequests ?? []).find(
+          (req) => req.id === meta.requestId && req.visitId === storedDraft.visit.id
+            && req.status === 'requested' && req.deliveredToLocal && req.targetRevision === meta.targetRevision,
+        );
+        if (sourceVisit && openReq && sourceVisit.revision === meta.targetRevision
+          && storedDraft.visit.revision === sourceVisit.revision + 1
+          && sameEncounterIdentity(sourceVisit, storedDraft.visit)) {
+          const engine = initializeEngine(
+            recoveredCorrectionVisit(storedDraft.visit, sourceVisit, openReq.fields),
+            createId(),
+          );
+          snapshot = freezeClone(deriveWorkflow({
+            ...snapshot, beneficiary, engine,
+            phase: snapshot.consent === 'unknown' ? 'consent_required' : draftStep === 'review' ? 'extracted' : 'ready',
+            transcriptInput: storedDraft.transcriptInput, submittedTranscript: storedDraft.submittedTranscript,
+            inputMode: storedDraft.inputMode,
+            correctionMeta: {
+              request: openReq,
+              sourceVisit,
+              resolutions: { ...meta.resolutions },
+            },
+          }));
+          lastDraftKey = JSON.stringify(draftContent(snapshot, draftStep));
+        }
+      } else {
+        const engine = initializeEngine(recoveredVisit(storedDraft.visit), createId());
+        snapshot = freezeClone(deriveWorkflow({
+          ...snapshot, beneficiary, engine,
+          phase: snapshot.consent === 'unknown' ? 'consent_required' : draftStep === 'review' ? 'extracted' : 'ready',
+          transcriptInput: storedDraft.transcriptInput, submittedTranscript: storedDraft.submittedTranscript,
+          inputMode: storedDraft.inputMode,
+          followUpTask: storedDraft.followUpTask ?? null,
+        }));
+        lastDraftKey = JSON.stringify(draftContent(snapshot, draftStep));
+      }
     }
   }
 
@@ -167,7 +329,9 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       publish({ persistenceError: code }, false);
       return;
     }
-    if (persistence?.getSnapshot()?.savedVisits.some((visit) => visit.id === engine.visit.id)) {
+    if (persistence?.getSnapshot()?.savedVisits.some(
+      (visit) => visit.id === engine.visit.id && visit.revision === engine.visit.revision,
+    )) {
       // Finalization committed before the rejected action. Its record remains in history.
       snapshot = initialSnapshot(consent);
       publish({ persistenceError: code }, false);
@@ -241,6 +405,89 @@ export function createVisitController(dependencies: VisitControllerDependencies 
         return true;
       } catch { return false; }
     },
+    startCorrection(visit, request, consent) {
+      if (snapshot.engine || snapshot.phase !== 'idle' || !persistence) return false;
+      const storedSnap = persistence.getSnapshot();
+      if (!storedSnap || storedSnap.workingDraft) return false;
+      const beneficiary = storedSnap.beneficiaries.find((item) => item.id === visit.beneficiaryId);
+      if (!beneficiary) return false;
+      const savedVisit = storedSnap.savedVisits.find((item) => item.id === visit.id);
+      if (!savedVisit || savedVisit.revision !== visit.revision
+        || savedVisit.verificationStatus === 'verified'
+        || !sameEncounterIdentity(savedVisit, visit)) {
+        return false;
+      }
+      const storedReq = (storedSnap.correctionRequests ?? []).find((item) => item.id === request.id);
+      if (!storedReq || storedReq.visitId !== savedVisit.id
+        || storedReq.status !== 'requested' || !storedReq.deliveredToLocal
+        || storedReq.targetRevision !== savedVisit.revision
+        || request.visitId !== savedVisit.id || request.status !== 'requested'
+        || !request.deliveredToLocal || request.targetRevision !== savedVisit.revision) {
+        return false;
+      }
+      try {
+        const effectiveConsent = consent ?? snapshot.consent;
+        const clinicalRequested = storedReq.fields.filter((f): f is ClinicalField => f !== 'notes');
+        const draft = createCorrectionWorkingVisit(savedVisit, clinicalRequested);
+        const engine = initializeEngine(draft, createId());
+        generation += 1;
+        cancelSpeech();
+        draftStep = 'review';
+        lastDraftKey = null;
+        snapshot = initialSnapshot(effectiveConsent);
+        publish({
+          beneficiary,
+          engine,
+          consent: effectiveConsent,
+          phase: effectiveConsent === 'unknown' ? 'consent_required' : 'extracted',
+          transcriptInput: savedVisit.transcript,
+          submittedTranscript: savedVisit.transcript,
+          inputMode: 'typed',
+          correctionMeta: {
+            request: storedReq,
+            sourceVisit: savedVisit,
+            resolutions: {},
+          },
+        });
+        return true;
+      } catch { return false; }
+    },
+    startFollowUp(beneficiary, task, consent) {
+      if (snapshot.engine || snapshot.phase !== 'idle') return false;
+      if (!task || !task.taskId.trim() || !task.sourceVisitId.trim()
+        || !Number.isSafeInteger(task.sourceRevision) || task.sourceRevision < 1
+        || !isISODate(task.dueDate)) {
+        return false;
+      }
+      const effectiveConsent = consent ?? snapshot.consent;
+      if (persistence) {
+        const storedSnap = persistence.getSnapshot();
+        if (!storedSnap || storedSnap.workingDraft) return false;
+        const selected = storedSnap.beneficiaries.find((item) => item.id === beneficiary.id);
+        if (!selected) return false;
+        const sourceVisit = storedSnap.savedVisits.find((item) => item.id === task.sourceVisitId);
+        if (!sourceVisit || sourceVisit.beneficiaryId !== selected.id) return false;
+        beneficiary = selected;
+      }
+      try {
+        const draft = createWorkingDraft(beneficiary, { clock, createId });
+        const engine = initializeEngine(draft, createId());
+        generation += 1;
+        cancelSpeech();
+        draftStep = 'capture';
+        lastDraftKey = null;
+        snapshot = initialSnapshot(effectiveConsent);
+        publish({
+          beneficiary,
+          engine,
+          consent: effectiveConsent,
+          phase: effectiveConsent === 'unknown' ? 'consent_required' : 'ready',
+          followUpTask: freezeClone(task),
+          staleFollowUpRecovery: false,
+        });
+        return true;
+      } catch { return false; }
+    },
     consent(decision, context) {
       if (!matches(context) || snapshot.phase !== 'consent_required'
         || (decision !== 'granted' && decision !== 'declined')) return false;
@@ -291,7 +538,12 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       publish({ transcriptInput: text });
       return true;
     },
-    async submitTranscript(text, source, context) {
+    setAppendTranscript(append, context) {
+      if (!matches(context) || !['ready', 'processing', 'extracted', 'error'].includes(snapshot.phase)) return false;
+      publish({ appendTranscript: append });
+      return true;
+    },
+    async submitTranscript(text, source, context, vocabulary) {
       if (!matches(context) || !snapshot.engine
         || !['ready', 'processing', 'extracted', 'error'].includes(snapshot.phase)
         || !['typed', 'sample', 'browser'].includes(source)
@@ -304,12 +556,18 @@ export function createVisitController(dependencies: VisitControllerDependencies 
         publish({ engine: clean, transcriptInput: text, inputMode: source, error: 'EMPTY_INPUT', phase: 'error' });
         return;
       }
+      const capturedVocabulary = resolveVocabulary(vocabulary);
       const begun = beginParseRequest(clean);
-      const parseContext = { draft: begun.state.visit, source, origin: begun.origin };
+      const parseContext: ParseContext = {
+        draft: begun.state.visit,
+        source,
+        origin: begun.origin,
+        ...(capturedVocabulary ? { vocabulary: capturedVocabulary } : {}),
+      };
       processingReturnPhase = 'ready';
       publish({
         engine: begun.state, phase: 'processing', transcriptInput: text, submittedTranscript: text,
-        inputMode: source, editingField: null, error: null,
+        appendTranscript: false, inputMode: source, editingField: null, error: null,
       });
       try {
         const result = await parser.full(text, parseContext);
@@ -318,10 +576,37 @@ export function createVisitController(dependencies: VisitControllerDependencies 
         if (result.origin?.requestId !== begun.origin.requestId) return;
         const applied = tryApplyParseResult(snapshot.engine, result);
         if (applied.outcome !== 'applied') return;
+        let nextMeta = snapshot.correctionMeta;
+        if (nextMeta) {
+          let updatedMeta = nextMeta;
+          for (const field of updatedMeta.request.fields) {
+            if (field === 'notes') {
+              const trimmed = applied.state.visit.notes.trim();
+              if (trimmed !== updatedMeta.sourceVisit.notes.trim()) {
+                updatedMeta = setResolution(updatedMeta, 'notes', {
+                  field: 'notes',
+                  kind: 'edited',
+                  explanation: trimmed || 'Notes updated',
+                  resolvedAt: clock().toISOString(),
+                });
+              } else {
+                updatedMeta = clearResolution(updatedMeta, 'notes');
+              }
+            } else if (applied.state.visit[field].version !== snapshot.engine.visit[field].version) {
+              updatedMeta = clearResolution(updatedMeta, field);
+            }
+          }
+          nextMeta = updatedMeta;
+        }
         const useful = CLINICAL_FIELDS.some((field) => applied.state.visit[field].value !== null
           || applied.state.visit[field].state === 'invalid' || applied.state.visit[field].state === 'ambiguous'
           || (applied.state.visit[field].findings?.length ?? 0) > 0);
-        publish({ engine: applied.state, phase: useful ? 'extracted' : 'error', error: useful ? null : 'NO_INFORMATION' });
+        publish({
+          engine: applied.state,
+          correctionMeta: nextMeta,
+          phase: useful ? 'extracted' : 'error',
+          error: useful ? null : 'NO_INFORMATION',
+        });
       } catch {
         if (ticket !== generation || !matches(context) || !snapshot.engine) return;
         publish({ engine: clearInteraction(snapshot.engine), phase: 'error', error: 'PARSE_FAILED' });
@@ -353,8 +638,23 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       if (result.outcome === 'ignored') return false;
       generation += 1;
       cancelSpeech();
-      if (result.outcome === 'confirmed') nextRequired(result.state);
-      else {
+      if (result.outcome === 'confirmed') {
+        const field = event.field;
+        if (snapshot.correctionMeta && snapshot.correctionMeta.request.fields.includes(field)) {
+          const sourceField = snapshot.correctionMeta.sourceVisit[field];
+          const nextField = result.state.visit[field];
+          if (nextField.version !== sourceField.version || !sameFieldValue(nextField.value, sourceField.value)) {
+            const nextMeta = setResolution(snapshot.correctionMeta, field, {
+              field,
+              kind: 'edited',
+              explanation: nextField.evidence.join(' / ') || 'Edited & confirmed',
+              resolvedAt: nextField.confirmedAt ?? clock().toISOString(),
+            });
+            snapshot = freezeClone({ ...snapshot, correctionMeta: nextMeta });
+          }
+        }
+        nextRequired(result.state);
+      } else {
         const field = event.field;
         // A second rejected read-back for the same correction goes straight to manual entry (FR-09).
         const attempts = { ...snapshot.correctionAttempts, [field]: snapshot.correctionAttempts[field] + 1 };
@@ -362,6 +662,7 @@ export function createVisitController(dependencies: VisitControllerDependencies 
         publish({
           engine: begun.state, phase: snapshot.rejectedConfirmation ? 'manual_field_entry' : 'correcting',
           editingField: field, correctionAttempts: attempts, rejectedConfirmation: true, error: null,
+          correctionMeta: clearResolution(snapshot.correctionMeta, field),
         });
       }
       return true;
@@ -376,6 +677,7 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       publish({
         engine: begun.state, phase: required(field) ? 'correcting' : 'reviewing_optional',
         editingField: field, rejectedConfirmation: false, error: null,
+        correctionMeta: clearResolution(snapshot.correctionMeta, field),
       });
       return true;
     },
@@ -401,7 +703,7 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       publish({ correctionAttempts: attempts, phase: manual ? 'manual_field_entry' : snapshot.phase });
       return true;
     },
-    async submitCorrection(text, source, origin) {
+    async submitCorrection(text, source, origin, vocabulary) {
       if (!snapshot.engine || !snapshot.context || !CORRECTION_PHASES.includes(snapshot.phase)
         || !['typed', 'keypad', 'browser'].includes(source)
         || (source === 'browser' && (snapshot.consent !== 'granted' || snapshot.phase === 'manual_field_entry'))) return;
@@ -413,7 +715,13 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       const field = origin.field;
       const ticket = ++generation;
       cancelSpeech();
-      const parseContext = { draft: snapshot.engine.visit, source, origin: active.origin };
+      const capturedVocabulary = resolveVocabulary(vocabulary);
+      const parseContext: ParseContext = {
+        draft: snapshot.engine.visit,
+        source,
+        origin: active.origin,
+        ...(capturedVocabulary ? { vocabulary: capturedVocabulary } : {}),
+      };
       processingReturnPhase = snapshot.phase;
       publish({ phase: 'processing', error: null });
       try {
@@ -429,9 +737,27 @@ export function createVisitController(dependencies: VisitControllerDependencies 
           return;
         }
         if (required(field)) {
-          publish({ engine: beginConfirmation(applied.state, field), phase: 'confirming', editingField: null, error: null });
+          publish({
+            engine: beginConfirmation(applied.state, field),
+            phase: 'confirming',
+            editingField: null,
+            error: null,
+            correctionMeta: clearResolution(snapshot.correctionMeta, field),
+          });
         } else {
-          publish({ engine: applied.state, phase: 'reviewing_optional', editingField: null, error: null });
+          const nextMeta = applyOptionalEditResolution(
+            snapshot.correctionMeta,
+            field,
+            applied.state.visit[field],
+            clock().toISOString(),
+          );
+          publish({
+            engine: applied.state,
+            phase: 'reviewing_optional',
+            editingField: null,
+            error: null,
+            correctionMeta: nextMeta,
+          });
         }
       } catch {
         if (ticket !== generation || !matches(context) || !snapshot.engine) return;
@@ -444,12 +770,31 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       generation += 1;
       cancelSpeech();
       const engine = replaceFieldCandidate(clearInteraction(snapshot.engine), field, candidate);
-      if (!required(field)) publish({ engine, phase: 'reviewing_optional', editingField: null, error: null });
-      else if (engine.visit[field].state === 'needs_confirmation') {
-        publish({ engine: beginConfirmation(engine, field), phase: 'confirming', editingField: null, error: null });
+      if (!required(field)) {
+        const nextMeta = applyOptionalEditResolution(
+          snapshot.correctionMeta,
+          field,
+          engine.visit[field],
+          clock().toISOString(),
+        );
+        publish({ engine, phase: 'reviewing_optional', editingField: null, error: null, correctionMeta: nextMeta });
+      } else if (engine.visit[field].state === 'needs_confirmation') {
+        publish({
+          engine: beginConfirmation(engine, field),
+          phase: 'confirming',
+          editingField: null,
+          error: null,
+          correctionMeta: clearResolution(snapshot.correctionMeta, field),
+        });
       } else {
         const begun = beginTargetedParseRequest(engine, field);
-        publish({ engine: begun.state, phase: 'correcting', editingField: field, error: 'INVALID_CORRECTION' });
+        publish({
+          engine: begun.state,
+          phase: 'correcting',
+          editingField: field,
+          error: 'INVALID_CORRECTION',
+          correctionMeta: clearResolution(snapshot.correctionMeta, field),
+        });
       }
       return true;
     },
@@ -470,21 +815,149 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       if (outcome.outcome !== 'applied') return false;
       generation += 1;
       cancelSpeech();
-      publish({ engine: outcome.state, editingField: null, error: null });
+      let nextMeta = snapshot.correctionMeta;
+      if (nextMeta && nextMeta.request.fields.includes(request.field)) {
+        const nextField = outcome.state.visit[request.field];
+        const sourceField = nextMeta.sourceVisit[request.field];
+        if (nextField.state === 'ambiguous' || nextField.state === 'invalid') {
+          nextMeta = clearResolution(nextMeta, request.field);
+        } else if (request.resolution === 'unresolved' && sameFieldValue(nextField.value, sourceField.value)) {
+          nextMeta = setResolution(nextMeta, request.field, {
+            field: request.field,
+            kind: 'kept_unknown',
+            explanation: request.evidence.trim() || 'Kept unknown',
+            resolvedAt: clock().toISOString(),
+          });
+        } else {
+          nextMeta = setResolution(nextMeta, request.field, {
+            field: request.field,
+            kind: 'edited',
+            explanation: nextField.evidence.join(' / ') || request.evidence.trim() || 'Edited & confirmed',
+            resolvedAt: clock().toISOString(),
+          });
+        }
+      }
+      publish({ engine: outcome.state, editingField: null, error: null, correctionMeta: nextMeta });
       return true;
     },
     editNotes(notes, context) {
       if (!matches(context) || !snapshot.engine || !['reviewing_optional', 'review'].includes(snapshot.phase)) return false;
       generation += 1;
       cancelSpeech();
-      publish({ engine: updateNotes(cancelParseRequest(snapshot.engine), notes), error: null });
+      let nextMeta = snapshot.correctionMeta;
+      if (nextMeta) {
+        const meta = nextMeta;
+        if (meta.request.fields.includes('notes')) {
+          if (notes.trim() !== meta.sourceVisit.notes.trim()) {
+            nextMeta = setResolution(meta, 'notes', {
+              field: 'notes',
+              kind: 'edited',
+              explanation: notes.trim() || 'Notes updated',
+              resolvedAt: clock().toISOString(),
+            });
+          } else if (meta.resolutions.notes?.kind === 'edited') {
+            nextMeta = clearResolution(meta, 'notes');
+          }
+        }
+      }
+      publish({ engine: updateNotes(cancelParseRequest(snapshot.engine), notes), error: null, correctionMeta: nextMeta });
+      return true;
+    },
+    confirmCorrectionUnchanged(field, explanation, context) {
+      if (!matches(context) || !snapshot.engine || !snapshot.correctionMeta) return false;
+      if (!['extracted', 'confirming', 'reviewing_optional', 'review'].includes(snapshot.phase)) return false;
+      const { request, sourceVisit } = snapshot.correctionMeta;
+      if (!request.fields.includes(field)) return false;
+      const trimmed = explanation.trim();
+      if (!trimmed) return false;
+
+      let nextEngine = clearInteraction(snapshot.engine, true);
+      if (field === 'notes') {
+        if (nextEngine.visit.notes.trim() !== sourceVisit.notes.trim()) return false;
+      } else {
+        const currentField = nextEngine.visit[field];
+        const sourceField = sourceVisit[field];
+        if (!sameFieldValue(currentField.value, sourceField.value)) return false;
+        if (currentField.state === 'invalid' || currentField.state === 'ambiguous') return false;
+        if (required(field)) {
+          if (currentField.state === 'missing' || currentField.value === null) return false;
+          if (!isCurrentFieldConfirmed(nextEngine, field)) {
+            const prompted = beginConfirmation(nextEngine, field);
+            if (!prompted.activePrompt) return false;
+            const confirmed = respondToConfirmation(prompted, { ...prompted.activePrompt, response: 'हाँ' }, clock);
+            if (confirmed.outcome !== 'confirmed') return false;
+            nextEngine = confirmed.state;
+          }
+        } else if (getOptionalClarifications(nextEngine).some((item) => item.field === field)) {
+          return false;
+        }
+      }
+
+      let resolvedAt: string;
+      try { resolvedAt = clock().toISOString(); }
+      catch { return false; }
+      if (!isUTCInstant(resolvedAt)) return false;
+
+      generation += 1;
+      cancelSpeech();
+      const nextMeta = setResolution(snapshot.correctionMeta, field, {
+        field,
+        kind: 'confirmed_unchanged',
+        explanation: trimmed,
+        resolvedAt,
+      });
+      if (snapshot.phase === 'confirming') {
+        snapshot = freezeClone({ ...snapshot, correctionMeta: nextMeta });
+        nextRequired(nextEngine);
+        return true;
+      }
+      publish({
+        engine: nextEngine,
+        correctionMeta: nextMeta,
+        editingField: null,
+        error: null,
+      });
+      return true;
+    },
+    clearFollowUpLink(context) {
+      if (!matches(context) || !snapshot.engine || snapshot.followUpTask === null) return false;
+      generation += 1;
+      cancelSpeech();
+      publish({
+        followUpTask: null,
+        staleFollowUpRecovery: false,
+        error: null,
+      });
       return true;
     },
     acknowledge(input, context) {
       if (!matches(context) || !snapshot.engine || snapshot.phase !== 'review') return false;
       try {
         // Final review acknowledgement stays bound to this runtime session and its save action.
-        publish({ engine: acknowledgeFinalReview(cancelParseRequest(snapshot.engine), input, clock), error: null }, false);
+        const acked = acknowledgeFinalReview(cancelParseRequest(snapshot.engine), input, clock);
+        let nextMeta = snapshot.correctionMeta;
+        if (nextMeta && input.optional === true) {
+          for (const field of ['symptoms', 'medicinesGiven'] as const) {
+            const meta = nextMeta;
+            if (!meta.request.fields.includes(field)) continue;
+            const prev = meta.sourceVisit[field];
+            const curr = acked.visit[field];
+            const valueChanged = !sameFieldValue(curr.value, prev.value);
+            const versionChanged = curr.version !== prev.version;
+            if (curr.state === 'confirmed' && (valueChanged || versionChanged)) {
+              const existing = meta.resolutions[field];
+              if (!existing || (valueChanged && existing.kind !== 'edited')) {
+                nextMeta = setResolution(meta, field, {
+                  field,
+                  kind: 'edited',
+                  explanation: curr.evidence.join(' / ') || 'Edited & confirmed',
+                  resolvedAt: curr.confirmedAt ?? acked.acknowledgement?.acknowledgedAt ?? clock().toISOString(),
+                });
+              }
+            }
+          }
+        }
+        publish({ engine: acked, correctionMeta: nextMeta, error: null }, false);
         return true;
       } catch { return false; }
     },
@@ -497,19 +970,43 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       }
       const final = prepareRecordFinalization(snapshot.engine);
       if (!final.ok) { publish({ error: 'FINALIZATION_BLOCKED' }); return; }
+      const correctionMeta = snapshot.correctionMeta;
+      if (correctionMeta) {
+        if (!persistence || !areCorrectionResolutionsComplete(correctionMeta, final.candidate.visit)) {
+          publish({ error: 'FINALIZATION_BLOCKED' });
+          return;
+        }
+      }
       const ticket = ++generation;
       cancelSpeech();
       publish({ phase: 'finalizing', error: null });
       if (ticket !== generation || !matches(context)) return;
       try {
-        const result = await repository.accept(final.candidate);
+        const result = correctionMeta && persistence
+          ? await persistence.commitCorrection({
+            requestId: correctionMeta.request.id,
+            targetRevision: correctionMeta.sourceVisit.revision,
+            expectedGeneration: persistence.getGeneration(),
+            candidate: final.candidate,
+            resolutions: correctionMeta.request.fields.map((field) => correctionMeta.resolutions[field]!),
+          })
+          : await repository.accept(final.candidate);
         if (ticket !== generation || !matches(context) || !snapshot.engine) {
           // A durable accept commits before its Promise resolves. Its receipt can be superseded
           // by navigation or reset without altering the already committed record.
           if (!persistence && result.ok && !result.duplicate) repository.discard(final.candidate.visit.id);
           return;
         }
-        if (!result.ok) { publish({ phase: 'review', error: 'REPOSITORY_FAILED' }, false); return; }
+        if (!result.ok) {
+          const staleFollowUp = !correctionMeta && snapshot.followUpTask !== null
+            && (result.code === 'FOLLOW_UP_LINK_STALE' || result.code === 'FOLLOW_UP_ALREADY_COMPLETED');
+          publish({
+            phase: 'review',
+            error: 'REPOSITORY_FAILED',
+            staleFollowUpRecovery: staleFollowUp ? true : snapshot.staleFollowUpRecovery,
+          }, false);
+          return;
+        }
         const receipt = result.receipt;
         const recordKey = persistence ? durableClinicalFingerprint(receipt.visit) : getRecordFingerprint(receipt.visit);
         if (receipt.storage !== (persistence ? 'localStorage' : 'memory') || receipt.sessionId !== context.sessionId
@@ -525,7 +1022,7 @@ export function createVisitController(dependencies: VisitControllerDependencies 
         publish({
           phase: 'finalized', receipt: persistence ? receipt : { ...receipt, visit: final.candidate.visit },
           engine: freezeClone({ ...snapshot.engine, activePrompt: null, activeParseRequest: null }),
-          editingField: null, error: null, persistenceError: null,
+          editingField: null, error: null, persistenceError: null, staleFollowUpRecovery: false,
         });
       } catch {
         if (ticket === generation && matches(context)) publish({ phase: 'review', error: 'REPOSITORY_FAILED' }, false);
@@ -535,7 +1032,10 @@ export function createVisitController(dependencies: VisitControllerDependencies 
       if (!matches(context) || !snapshot.engine || !EDITABLE_PHASES.includes(snapshot.phase)) return false;
       generation += 1;
       cancelSpeech();
-      publish({ engine: clearInteraction(snapshot.engine), phase: 'ready', editingField: null, error: null });
+      publish({
+        engine: clearInteraction(snapshot.engine), phase: 'ready', editingField: null, error: null,
+        appendTranscript: snapshot.submittedTranscript.trim().length > 0 && snapshot.transcriptInput.trim().length > 0,
+      });
       return true;
     },
     suspend() {

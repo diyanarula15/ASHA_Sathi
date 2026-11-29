@@ -9,7 +9,7 @@ export interface SpeechEnvironment {
 }
 
 export interface SpeechCapabilities {
-  recognition: 'standard' | 'webkit' | 'unsupported'
+  recognition: 'local' | 'standard' | 'webkit' | 'unsupported'
   recognitionSupported: boolean
   synthesisSupported: boolean
   hindiVoiceAvailable: boolean
@@ -23,7 +23,8 @@ function browserEnvironment(): SpeechEnvironment | undefined {
 export function detectSpeechCapabilities(
   scope: SpeechEnvironment | undefined = browserEnvironment(),
 ): SpeechCapabilities {
-  const recognition = typeof scope?.SpeechRecognition === 'function'
+  const recognition = scope === browserEnvironment() && localCaptureSupported() && getLocalSpeechStatus().state === 'ready' ? 'local'
+    : typeof scope?.SpeechRecognition === 'function'
     ? 'standard'
     : typeof scope?.webkitSpeechRecognition === 'function'
       ? 'webkit'
@@ -56,5 +57,8 @@ export function subscribeSpeechCapabilities(
   const update = () => listener(detectSpeechCapabilities(scope))
   update()
   scope?.speechSynthesis?.addEventListener?.('voiceschanged', update)
-  return () => scope?.speechSynthesis?.removeEventListener?.('voiceschanged', update)
+  const unsubscribeLocal = scope === browserEnvironment() && localCaptureSupported() ? subscribeLocalSpeech(update) : () => undefined;
+  return () => { scope?.speechSynthesis?.removeEventListener?.('voiceschanged', update); unsubscribeLocal(); }
 }
+import { getLocalSpeechStatus, localCaptureSupported, subscribeLocalSpeech } from './localStatus';
+

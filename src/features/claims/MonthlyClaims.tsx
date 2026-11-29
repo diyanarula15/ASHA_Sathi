@@ -1,27 +1,97 @@
 import { useState } from 'react';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { StatusLabel } from '../../components/StatusLabel';
 import { dateInTimeZone, systemClock, type Clock } from '../../domain/clock';
-import { selectMonthlyClaims } from '../../domain/claims';
+import { selectClaimReadiness, type ClaimCategory, type ClaimReadinessReason } from '../../domain/claims';
 import { isISODate } from '../../domain/date';
+import type { AncStage, CorrectionRequest } from '../../domain/types';
+import { formatDate, hi } from '../../i18n';
 import { claimsText as t } from '../../i18n/claims';
+import { useLang } from '../../i18n/locale';
+import { personName } from '../../i18n/names';
+import { p0Copy } from '../../i18n/p0';
 import type { PersistedSnapshot } from '../../services/persistence/contracts';
-import { selectClaimInputs } from '../../services/persistence/selectors';
+import { selectClaimInputs, selectCorrectionRequests } from '../../services/persistence/selectors';
+import type { SyncState } from '../../services/sync';
 import '../../styles/claims.css';
 
-type Props = { snapshot: PersistedSnapshot | null; clock?: Clock };
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+type Props = {
+  snapshot: PersistedSnapshot | null;
+  clock?: Clock;
+  correctionRequests?: readonly CorrectionRequest[];
+  onOpenVisits?: (month: string) => void;
+  month?: string;
+  onMonthChange?: (month: string) => void;
+  onOpenDetail?: (visitId: string) => void;
+  canSync?: boolean;
+  sync?: SyncState;
+  onRetry?: () => void;
+};
 
-export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
-  const [month, setMonth] = useState(() => dateInTimeZone(clock()).slice(0, 7));
+type StageFilter = 'all' | AncStage;
+type StatusFilter = 'all' | ClaimCategory;
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const REASON_TONE: Record<ClaimReadinessReason, 'neutral' | 'teal' | 'amber' | 'coral'> = {
+  queued: 'amber',
+  syncing: 'amber',
+  sync_failed: 'coral',
+  awaiting_anm: 'neutral',
+  correction_requested: 'coral',
+  correction_resubmission_pending_sync: 'amber',
+  documentation_ready: 'teal',
+};
+
+export function MonthlyClaims({
+  snapshot,
+  clock = systemClock,
+  correctionRequests,
+  onOpenVisits,
+  month: controlledMonth,
+  onMonthChange,
+  onOpenDetail,
+  canSync = false,
+  sync,
+  onRetry,
+}: Props) {
+  useLang();
+  const [localMonth, setLocalMonth] = useState(() => dateInTimeZone(clock()).slice(0, 7));
   const [warning, setWarning] = useState(false);
-  const summary = selectMonthlyClaims(snapshot ? selectClaimInputs(snapshot) : [], month);
-  const totals = summary.totals;
-  const stages = [1, 2, 3, 4] as const;
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const activeMonth = controlledMonth ?? localMonth;
+
+  const activeCorrections = correctionRequests ?? (snapshot ? selectCorrectionRequests(snapshot) : []);
+  const readiness = selectClaimReadiness(
+    snapshot ? selectClaimInputs(snapshot) : [],
+    activeMonth,
+    activeCorrections,
+  );
+  const totals = readiness.totals;
+  const stages: readonly AncStage[] = [1, 2, 3, 4];
   const displayed = [
     ['recorded', t.recorded, totals.recorded],
     ['localQueued', t.localQueued, totals.localQueued],
     ['syncedPending', t.syncedPending, totals.syncedPending],
     ['verified', t.verified, totals.verified],
   ] as const;
+
+  const stageOptions: readonly { value: StageFilter; label: string }[] = [
+    { value: 'all', label: p0Copy.claims.allStages },
+    ...stages.map((stage) => ({ value: stage, label: t.stage(stage) })),
+  ];
+  const statusOptions: readonly { value: StatusFilter; label: string }[] = [
+    { value: 'all', label: p0Copy.claims.allStatuses },
+    { value: 'localQueued', label: t.localQueued },
+    { value: 'syncedPending', label: t.syncedPending },
+    { value: 'verified', label: t.verified },
+  ];
+
+  const beneficiaryById = new Map((snapshot?.beneficiaries ?? []).map((item) => [item.id, item]));
+  const filteredItems = readiness.items.filter(
+    (item) => (stageFilter === 'all' || item.ancStage === stageFilter)
+      && (statusFilter === 'all' || item.category === statusFilter),
+  );
 
   return (
     <section className="claims-page" aria-labelledby="claims-title">
@@ -31,7 +101,7 @@ export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
         <input
           id="claims-month"
           type="month"
-          value={month}
+          value={activeMonth}
           aria-invalid={warning}
           aria-describedby={warning ? 'claims-month-warning' : undefined}
           onChange={(event) => {
@@ -40,7 +110,8 @@ export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
               setWarning(true);
               return;
             }
-            setMonth(value);
+            setLocalMonth(value);
+            onMonthChange?.(value);
             setWarning(false);
           }}
         />
@@ -66,7 +137,7 @@ export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
 
       <section className="claims-stages" aria-label={t.stagesLabel}>
         {stages.map((stage) => {
-          const count = summary.byStage[stage];
+          const count = readiness.byStage[stage];
           return (
             <article className="claims-stage" key={stage} data-testid={`claim-stage-${stage}`}>
               <h2>{t.stage(stage)}</h2>
@@ -82,10 +153,93 @@ export function MonthlyClaims({ snapshot, clock = systemClock }: Props) {
         })}
       </section>
 
-      {summary.excludedVisitIds.length > 0 && (
+      <section className="claims-records" aria-label={p0Copy.claims.recordsHeading}>
+        <h2 className="claims-records-title">{p0Copy.claims.recordsHeading}</h2>
+        <div className="claims-filter-group">
+          <span className="claims-filter-label">{p0Copy.claims.filterStage}</span>
+          <div className="claims-filter-row" role="group" aria-label={p0Copy.claims.filterStage}>
+            {stageOptions.map((option) => (
+              <button
+                key={String(option.value)}
+                type="button"
+                className="claims-chip"
+                aria-pressed={stageFilter === option.value}
+                onClick={() => setStageFilter(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="claims-filter-group">
+          <span className="claims-filter-label">{p0Copy.claims.filterStatus}</span>
+          <div className="claims-filter-row" role="group" aria-label={p0Copy.claims.filterStatus}>
+            {statusOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className="claims-chip"
+                aria-pressed={statusFilter === option.value}
+                onClick={() => setStatusFilter(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {filteredItems.length === 0 ? (
+          <p className="claims-records-empty">{p0Copy.claims.emptyRecords}</p>
+        ) : (
+          <div className="claims-records-list">
+            {filteredItems.map((item) => {
+              const beneficiary = beneficiaryById.get(item.beneficiaryId);
+              const showRetry = (item.reason === 'sync_failed' || item.syncStatus === 'failed') && onRetry;
+              return (
+                <article className="claims-record-card" key={item.visitId} data-visit-id={item.visitId}>
+                  <div className="claims-record-head">
+                    <h3>{beneficiary ? personName(beneficiary.name) : item.beneficiaryId}</h3>
+                    {beneficiary && (
+                      <p className="claims-record-sub">
+                        {hi.husband}: {personName(beneficiary.husbandName)} · {hi.house} {beneficiary.householdLabel}
+                      </p>
+                    )}
+                  </div>
+                  <p className="claims-record-meta">
+                    {t.stage(item.ancStage)} · <time dateTime={item.visitDate}>{formatDate(item.visitDate)}</time>
+                  </p>
+                  <StatusLabel tone={REASON_TONE[item.reason]}>{p0Copy.claims.reasons[item.reason]}</StatusLabel>
+                  {(onOpenDetail || showRetry) && (
+                    <div className="claims-record-actions">
+                      {onOpenDetail && (
+                        <PrimaryButton variant="secondary" onClick={() => onOpenDetail(item.visitId)}>
+                          {p0Copy.claims.openRecord}
+                        </PrimaryButton>
+                      )}
+                      {showRetry && (
+                        <PrimaryButton variant="secondary" disabled={!canSync || sync?.running} onClick={onRetry}>
+                          {p0Copy.claims.retrySync}
+                        </PrimaryButton>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {readiness.excludedVisitIds.length > 0 && (
         <p className="claims-warning" role="status">
-          {t.excluded}: {summary.excludedVisitIds.join(', ')}.
+          {t.excluded}: {readiness.excludedVisitIds.join(', ')}.
         </p>
+      )}
+      {onOpenVisits && (
+        <div className="button-stack">
+          <PrimaryButton variant="secondary" onClick={() => onOpenVisits(activeMonth)}>
+            {t.viewMonthVisits}
+          </PrimaryButton>
+        </div>
       )}
       <p className="claims-note">{t.limitation}</p>
     </section>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Capture } from '../../src/features/capture/Capture';
 import { MicControl } from '../../src/features/voice/MicControl';
@@ -121,10 +121,14 @@ describe('MicControl listening', () => {
     expect(screen.getByText('सुन रहे हैं…')).toBeVisible();
   });
 
-  it('shows processing and disables the stop control while stopping', () => {
-    renderMic(fakeVoice({ listening: visitContext, recording: recording({ status: 'stopping', finalText: 'ठीक' }) }));
+  it('shows processing and allows cancellation while inference is pending', () => {
+    const voice = fakeVoice({ listening: visitContext, recording: recording({ status: 'stopping', finalText: 'ठीक' }) });
+    renderMic(voice);
     expect(screen.getByRole('status')).toHaveTextContent('जानकारी तैयार हो रही है…');
-    expect(screen.getByRole('button', { name: 'रोकें' })).toBeDisabled();
+    const cancel = screen.getByRole('button', { name: 'रद्द करें' });
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    expect(voice.cancel).toHaveBeenCalledTimes(1);
   });
 
   it('updates in place when the store changes', async () => {

@@ -3,7 +3,7 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { confirmationHi as copy } from '../../i18n/confirmation';
 import { voiceCopy } from '../../i18n/voice';
-import { hindiOf } from '../../i18n/locale';
+import { hindiOf, useLang } from '../../i18n/locale';
 import type { RequiredField, TargetedParseOrigin } from '../../domain/engineContracts';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
 import { MicControl } from '../voice/MicControl';
@@ -30,6 +30,7 @@ export function CorrectionScreen(props: Props) {
 }
 
 function CorrectionEditor({ snapshot, controller, field, voice, synthesis }: Props & { field: RequiredField }) {
+  useLang();
   const [text, setText] = useState('');
   const [editingRecovered, setEditingRecovered] = useState(false);
   const [date, setDate] = useState('');
@@ -108,6 +109,21 @@ function CorrectionEditor({ snapshot, controller, field, voice, synthesis }: Pro
             setText(recovered);
             setEditingRecovered(true);
           }} />
+      )}
+      {field === 'followUpDate' && origin !== null && (
+        <div className="correction-quick-dates" role="group" aria-label={copy.quickDatesLabel}>
+          {copy.quickDateOptions.map((option) => (
+            <button
+              key={option.label}
+              type="button"
+              className="correction-quick-date-btn"
+              disabled={busy}
+              onClick={() => { void controller.submitCorrection(option.phrase, 'typed', origin); }}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
       )}
       {manual && <>
         <p className="correction-help">{copy.fallback}</p>

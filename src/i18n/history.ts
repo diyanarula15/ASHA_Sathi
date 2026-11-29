@@ -5,6 +5,7 @@ export const historyCopy = {
   monthLabel: 'मुलाक़ात का महीना',
   statusOptions: [
     { value: 'all', label: 'सभी स्थितियाँ' },
+    { value: 'flagged', label: 'चिह्नित' },
     { value: 'pendingsync', label: 'सिंक बाकी' },
     { value: 'failed', label: 'सिंक विफल' },
     { value: 'awaitingANM', label: 'ANM समीक्षा बाकी' },
@@ -20,6 +21,7 @@ registerCopy(historyCopy, {
   monthLabel: 'Visit month',
   statusOptions: [
     { value: 'all', label: 'All statuses' },
+    { value: 'flagged', label: 'Flagged' },
     { value: 'pendingsync', label: 'Sync pending' },
     { value: 'failed', label: 'Sync failed' },
     { value: 'awaitingANM', label: 'ANM review pending' },

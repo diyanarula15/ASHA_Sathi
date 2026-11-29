@@ -74,18 +74,27 @@ interface RunState {
   pendingInterim: Map<number, string>;
   audioReady: boolean;
   hintsApplied: boolean;
+  localApplied: boolean;
 }
+
+type LocalAvailability = 'pending' | 'available' | 'unavailable';
+type ProbeableRecognitionConstructor = BrowserRecognitionConstructor & {
+  available?: (options: { langs: string[]; processLocally: boolean }) => Promise<string>;
+};
 
 interface Session {
   readonly recordingId: string;
   readonly isOnline: () => boolean;
   readonly onUpdate: (snapshot: RecordingSnapshot) => void;
   readonly ctor: BrowserRecognitionConstructor | null;
+  readonly context?: string;
+  readonly hints?: readonly string[];
   readonly startedAt: number;
   status: RecordingStatus;
   segments: string[];
   alternatives: Array<{ run: number; resultIndex: number; texts: string[] }>;
   hintsDisabled: boolean;
+  localDisabled: boolean;
   seen: Set<string>;
   interimText: string;
   /** Unresolved text from ended browser runs, retained for typed recovery. */
@@ -120,7 +129,35 @@ function defaultRecognition(): BrowserRecognitionConstructor | undefined {
 export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveRecognizer {
   const now = deps.now ?? (() => Date.now());
   const limits = RECOGNITION_LIMITS;
+  const localAvailability = new WeakMap<BrowserRecognitionConstructor, LocalAvailability>();
   let active: Session | null = null;
+
+  function probeLocalAvailability(ctor: BrowserRecognitionConstructor): void {
+    if (localAvailability.has(ctor)) return;
+    const available = (ctor as ProbeableRecognitionConstructor).available;
+    if (typeof available !== 'function') return;
+    localAvailability.set(ctor, 'pending');
+    try {
+      void Promise.resolve(available.call(ctor, { langs: ['hi-IN'], processLocally: true }))
+        .then((status) => {
+          localAvailability.set(ctor, status === 'available' ? 'available' : 'unavailable');
+        })
+        .catch(() => {
+          localAvailability.set(ctor, 'unavailable');
+        });
+    } catch {
+      localAvailability.set(ctor, 'unavailable');
+    }
+  }
+
+  function retryWithoutEnhancement(s: Session, run: RunState): void {
+    clearTimers(s, ['connection', 'noSpeech']);
+    detachRun(run);
+    s.run = null;
+    try { run.recognition.abort(); } catch { /* Already ended. */ }
+    // Retry immediately without the optional enhancement, preserving session bounds/text.
+    s.timers.restart = setTimeout(() => { delete s.timers.restart; restart(s); }, 0);
+  }
 
   function snapshotOf(s: Session): RecordingSnapshot {
     return {
@@ -350,6 +387,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       if (!isCurrentRun(s, run)) return;
       diagnostic('onresult', { run: run.id });
       let appendedFinal = false;
+      let clearedByEmptyFinal = false;
       const results = event.results;
       for (let index = 0; index < results.length; index += 1) {
         const result = results[index];
@@ -366,13 +404,16 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
             s.alternatives.push({ run: run.id, resultIndex: index, texts });
             if (s.alternatives.length > 100) s.alternatives.shift();
           }
-          if (text) run.pendingInterim.delete(index);
+          if (!text && run.pendingInterim.has(index)) clearedByEmptyFinal = true;
+          run.pendingInterim.delete(index);
         } else if (text) {
           run.pendingInterim.set(index, text);
+        } else {
+          run.pendingInterim.delete(index);
         }
       }
       const interimText = [...run.pendingInterim.values()].join(' ');
-      if (appendedFinal || interimText !== s.interimText) {
+      if (appendedFinal || (interimText !== s.interimText && !(clearedByEmptyFinal && interimText === ''))) {
         run.hadResult = true;
         s.browserNoSpeechEnds = 0;
         markSpeech(s);
@@ -392,12 +433,17 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       diagnostic('onerror', { run: run.id, code: raw });
       if (raw === 'phrases-not-supported' && run.hintsApplied && !s.hintsDisabled && s.status !== 'stopping') {
         s.hintsDisabled = true;
-        clearTimers(s, ['connection', 'noSpeech']);
-        detachRun(run);
-        s.run = null;
-        try { run.recognition.abort(); } catch { /* Already ended. */ }
-        // Retry exactly once without the optional enhancement, preserving session bounds/text.
-        s.timers.restart = setTimeout(() => { delete s.timers.restart; restart(s); }, 0);
+        retryWithoutEnhancement(s, run);
+        return;
+      }
+      if (
+        run.localApplied
+        && !s.localDisabled
+        && (raw === 'language-not-supported' || raw === 'service-not-allowed')
+        && s.status !== 'stopping'
+      ) {
+        s.localDisabled = true;
+        retryWithoutEnhancement(s, run);
         return;
       }
       if (raw === 'no-speech') {
@@ -475,6 +521,15 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       fail(s, 'start-failed', true);
       return;
     }
+    let localApplied = false;
+    if (!s.localDisabled && s.ctor && localAvailability.get(s.ctor) === 'available' && 'processLocally' in recognition) {
+      try {
+        (recognition as { processLocally?: boolean }).processLocally = true;
+        localApplied = true;
+      } catch {
+        localApplied = false;
+      }
+    }
     const run: RunState = {
       id: s.runCount,
       recognition,
@@ -484,7 +539,8 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       ended: false,
       pendingInterim: new Map(),
       audioReady: false,
-      hintsApplied: !s.hintsDisabled && applyMedicalPhrases(recognition),
+      hintsApplied: !s.hintsDisabled && applyMedicalPhrases(recognition, s.context, s.hints),
+      localApplied,
     };
     s.run = run;
     s.status = 'connecting';
@@ -531,7 +587,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
   }
 
   function start(
-    options: { recordingId: string; isOnline: () => boolean },
+    options: { recordingId: string; isOnline: () => boolean; context?: string; hints?: readonly string[] },
     onUpdate: (snapshot: RecordingSnapshot) => void,
   ): boolean {
     if (active) return false;
@@ -542,11 +598,14 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
       isOnline: options.isOnline,
       onUpdate,
       ctor: ctor ?? null,
+      context: options.context,
+      hints: options.hints?.length ? Object.freeze([...options.hints]) : undefined,
       startedAt,
       status: 'connecting',
       segments: [],
       alternatives: [],
       hintsDisabled: false,
+      localDisabled: false,
       seen: new Set(),
       interimText: '',
       previousInterim: [],
@@ -583,6 +642,7 @@ export function createBrowserRecognizer(deps: BrowserRecognizerDeps = {}): LiveR
     s.tick = setInterval(() => tick(s), 1000);
     emit(s);
     if (active !== s) return false;
+    probeLocalAvailability(ctor);
     startRun(s);
     return active === s;
   }

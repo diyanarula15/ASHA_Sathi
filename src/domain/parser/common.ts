@@ -21,17 +21,44 @@ export function tokenText(tokens: readonly Token[], start: number, end: number):
 }
 
 export function phraseMatches(tokens: readonly Token[], aliases: readonly string[]): TokenMatch[] {
-  const phrases = aliases.map((alias) => normalizeTranscript(alias).tokens.map(({ text }) => text))
-    .sort((a, b) => b.length - a.length);
+  const phraseIndex = getPhraseIndex(aliases);
   const matches: TokenMatch[] = [];
   for (let start = 0; start < tokens.length; start += 1) {
-    const phrase = phrases.find((parts) => parts.length > 0 && parts.every((part, offset) => tokens[start + offset]?.text === part));
+    const candidates = phraseIndex.get(tokens[start]!.text);
+    if (!candidates) continue;
+    const phrase = candidates.find((parts) => parts.every((part, offset) => tokens[start + offset]?.text === part));
     if (phrase) {
       matches.push({ start, end: start + phrase.length });
       start += phrase.length - 1;
     }
   }
   return matches;
+}
+
+type PhraseIndex = Map<string, (readonly string[])[]>;
+const aliasCacheByRef = new WeakMap<readonly string[], PhraseIndex>();
+const aliasCacheByKey = new Map<string, PhraseIndex>();
+
+function getPhraseIndex(aliases: readonly string[]): PhraseIndex {
+  const cachedByRef = aliasCacheByRef.get(aliases);
+  if (cachedByRef) return cachedByRef;
+  const key = aliases.join('\0');
+  const cachedByKey = aliasCacheByKey.get(key);
+  if (cachedByKey) return cachedByKey;
+  const phrases = aliases
+    .map((alias) => normalizeTranscript(alias).tokens.map(({ text }) => text))
+    .filter((parts) => parts.length > 0)
+    .sort((a, b) => b.length - a.length);
+  const index: PhraseIndex = new Map();
+  for (const parts of phrases) {
+    const first = parts[0]!;
+    const bucket = index.get(first);
+    if (bucket) bucket.push(parts);
+    else index.set(first, [parts]);
+  }
+  aliasCacheByRef.set(aliases, index);
+  aliasCacheByKey.set(key, index);
+  return index;
 }
 
 export function clauseBounds(tokens: readonly Token[], index: number, splitConjunctions = true): TokenMatch {
@@ -92,9 +119,9 @@ export function numberPrefix(tokens: readonly Token[], start: number, limit: num
   return result;
 }
 
-export function numberSuffix(tokens: readonly Token[], start: number, end: number): NumberMatch | null {
+export function numberSuffix(tokens: readonly Token[], start: number, end: number, parse = parseNumber): NumberMatch | null {
   for (let from = Math.max(start, end - 8); from < end; from += 1) {
-    const parsed = parseNumber(tokenText(tokens, from, end));
+    const parsed = parse(tokenText(tokens, from, end));
     if (parsed.status === 'parsed') {
       // A suffix is not an independent number when attached to an unsupported
       // range or fraction. In particular, 1/2 must never turn into two months.
@@ -117,15 +144,78 @@ export function isNumberToken(token: Token | undefined): boolean {
   return !!token && parseNumber(token.text).status === 'parsed';
 }
 
+const orphanCopulas = new Set(['hai', 'hain', 'है', 'हैं', 'tha', 'thi', 'the', 'था', 'थी', 'थे', 'is', 'was', 'hoon', 'हूँ']);
+const orphanConjunctions = new Set(['aur', 'और', 'and', 'tatha', 'तथा', 'lekin', 'लेकिन', 'but', 'ya', 'या', 'or']);
+const orphanPunctuation = new Set([',', ';', '.', '।', ':']);
+
 /** Only understood token spans are removed; unknown in-clause words/doses remain. */
 export function residualNotes(transcript: string, tokens: readonly Token[], consumed: ReadonlySet<number>): string {
+  const effective = new Set(consumed);
+  if (consumed.size > 0) {
+    // Drop copulas only inside clauses that had consumed tokens and no remaining content words.
+    for (let index = 0; index < tokens.length; index += 1) {
+      if (effective.has(index) || !orphanCopulas.has(tokens[index]!.text)) continue;
+      let start = index;
+      while (start > 0 && !sentenceBreaks.has(tokens[start - 1]!.text) && !orphanConjunctions.has(tokens[start - 1]!.text)) start -= 1;
+      let end = index + 1;
+      while (end < tokens.length && !sentenceBreaks.has(tokens[end]!.text) && !orphanConjunctions.has(tokens[end]!.text)) end += 1;
+      let hadConsumed = false;
+      let hasContent = false;
+      for (let cursor = start; cursor < end; cursor += 1) {
+        if (consumed.has(cursor)) { hadConsumed = true; continue; }
+        const word = tokens[cursor]!.text;
+        if (!orphanPunctuation.has(word) && !orphanCopulas.has(word) && !orphanConjunctions.has(word)) {
+          hasContent = true;
+          break;
+        }
+      }
+      if (hadConsumed && !hasContent) effective.add(index);
+    }
+
+    // Drop conjunctions orphaned on either side solely because adjacent tokens were consumed.
+    for (let index = 0; index < tokens.length; index += 1) {
+      if (effective.has(index) || !orphanConjunctions.has(tokens[index]!.text)) continue;
+      let leftHasContent = false;
+      for (let cursor = index - 1; cursor >= 0 && !sentenceBreaks.has(tokens[cursor]!.text); cursor -= 1) {
+        if (!effective.has(cursor) && !orphanConjunctions.has(tokens[cursor]!.text)) { leftHasContent = true; break; }
+      }
+      let leftHitConsumed = false;
+      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+        if (effective.has(cursor)) { leftHitConsumed = true; break; }
+        const word = tokens[cursor]!.text;
+        if (!orphanPunctuation.has(word) && !orphanConjunctions.has(word)) break;
+      }
+      let rightHasContent = false;
+      for (let cursor = index + 1; cursor < tokens.length && !sentenceBreaks.has(tokens[cursor]!.text); cursor += 1) {
+        if (!effective.has(cursor) && !orphanConjunctions.has(tokens[cursor]!.text)) { rightHasContent = true; break; }
+      }
+      let rightHitConsumed = false;
+      for (let cursor = index + 1; cursor < tokens.length; cursor += 1) {
+        if (effective.has(cursor)) { rightHitConsumed = true; break; }
+        const word = tokens[cursor]!.text;
+        if (!orphanPunctuation.has(word) && !orphanConjunctions.has(word)) break;
+      }
+      if ((!leftHasContent && leftHitConsumed) || (!rightHasContent && rightHitConsumed)) {
+        effective.add(index);
+      }
+    }
+  }
+
   let position = 0;
   const parts: string[] = [];
   tokens.forEach((token, index) => {
-    if (!consumed.has(index)) return;
+    if (!effective.has(index)) return;
     parts.push(transcript.slice(position, token.start));
     position = token.end;
   });
   parts.push(transcript.slice(position));
-  return parts.join(' ').replace(/\s+/gu, ' ').replace(/^[\s,.;।:]+|[\s,.;।:]+$/gu, '').trim();
+  let text = parts.join(' ').replace(/\s+/gu, ' ');
+  if (effective.size > 0) {
+    text = text
+      .replace(/\s+([,.;।:])/gu, '$1')
+      .replace(/([,;])\s*(?:[,;]+\s*)+/gu, '$1 ')
+      .replace(/([.;।:])\s*[,;]+/gu, '$1')
+      .replace(/[,;]\s*([.;।:])/gu, '$1');
+  }
+  return text.replace(/^[\s,.;।:]+|[\s,.;।:]+$/gu, '').trim();
 }

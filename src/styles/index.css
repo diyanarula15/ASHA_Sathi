@@ -255,9 +255,11 @@ textarea::placeholder { color: var(--color-muted); }
   .header-actions { gap: 4px; }
 }
 
-/* Liquid-fill loader */
+/* Liquid-fill and wireframe loaders */
 .loader { display: inline-flex; align-items: center; gap: 10px; }
 .loader-orb { position: relative; width: 28px; height: 28px; flex-shrink: 0; overflow: hidden; border: 2px solid var(--color-control-border); border-radius: 50%; background: var(--color-surface); }
+.loader-wire { display: inline-flex; width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center; }
+.loader-wire .wire-logo { display: block; }
 .loader-wave { position: absolute; left: -50%; top: 35%; width: 200%; height: 200%; border-radius: 42%; background: var(--color-accent); }
 .capture-processing .loader { font-weight: 650; }
 

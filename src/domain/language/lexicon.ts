@@ -19,23 +19,23 @@ export const HINDI_NUMBER_WORDS: readonly string[] = Object.freeze([
 
 /** Space-separated alternatives for each exact number; not substring patterns. */
 export const ROMAN_NUMBER_ALIASES: readonly string[] = Object.freeze([
-  'shunya shoony shoonya zero', 'ek', 'do', 'teen tin', 'chaar char', 'paanch panch', 'chhah chhe chhah', 'saat', 'aath ath', 'nau',
-  'das', 'gyarah gyaarah', 'barah baarah', 'terah', 'chaudah chaudha', 'pandrah pandra', 'solah', 'satrah', 'atharah athara', 'unnees unnis',
+  'shunya shoony shoonya zero', 'ek', 'do', 'teen tin', 'chaar char', 'paanch panch', 'chhah chhe chhah', 'saat sat', 'aath ath', 'nau',
+  'das', 'gyarah gyaarah', 'barah baarah', 'terah', 'chaudah chaudha chauda', 'pandrah pandra', 'solah', 'satrah', 'atharah athara', 'unnees unnis',
   'bees bis', 'ikkees ikkis', 'baees baais bais', 'teis teees', 'chaubees chaubis', 'pachchees pachchis pachis', 'chhabbees chhabbis', 'sattais sattaaees', 'atthais atthaees', 'untees untis',
   'tees tis', 'iktees iktis', 'battees battis', 'taintees taintis', 'chauntees chauntis', 'paintees paintis', 'chhattees chhattis', 'saintees saintis', 'adtees adtis artees artis', 'untalees untalis',
   'chalees chalis', 'iktalees iktalis ektaalis', 'bayalees bayalis', 'taintalees taintalis', 'chavalees chavalis', 'paintalees paintalis', 'chhiyalees chhiyalis', 'saintalees saintalis', 'adtalees adtalis artalis', 'unchas unchaas',
   'pachas pachaas', 'ikyavan ikyaavan ikyawan', 'bavan baavan bawan', 'tirpan tirepan', 'chauvan chauwan chauban', 'pachpan', 'chhappan chappan', 'sattavan sattawan satavan', 'atthavan atthawan athavan', 'unsath unsaath',
   'sath saath', 'iksath iksaath', 'baasath basath', 'tirsath tirsaath', 'chaunsath chaunsaath', 'painsath painsaath', 'chhiyasath chhiyasaath', 'sadsath sarsath', 'adsath arsath', 'unhattar',
-  'sattar', 'ikhattar ikahattar', 'bahattar', 'tihattar', 'chauhattar', 'pachhattar', 'chhihattar', 'satahattar sathattar', 'athhattar athahattar', 'unnasi unaasi',
-  'assi assee', 'ikyasi ikyaasi', 'bayasi bayaasi', 'tirasi tiraasi', 'chaurasi chauraasi', 'pachasi pachaasi', 'chhiyasi chhiyaasi', 'satasi sataasi', 'athasi athaasi', 'navasi navaasi',
-  'nabbe nabbay', 'ikyanve ikyaanve ikyanwe', 'baanve banve banwe', 'tiranve tiraanve', 'chauranve chauraanve', 'pachanve pachaanve', 'chhiyanve chhiyaanve', 'sattanve sattaanve', 'atthanve atthaanve', 'ninyanve ninyaanve',
+  'sattar satar', 'ikhattar ikahattar', 'bahattar', 'tihattar', 'chauhattar', 'pachhattar', 'chhihattar', 'satahattar sathattar', 'athhattar athahattar', 'unnasi unaasi',
+  'assi assee asi', 'ikyasi ikyaasi', 'bayasi bayaasi', 'tirasi tiraasi', 'chaurasi chauraasi', 'pachasi pachaasi', 'chhiyasi chhiyaasi', 'satasi sataasi', 'athasi athaasi', 'navasi navaasi',
+  'nabbe nabbay nabe nabbey', 'ikyanve ikyaanve ikyanwe', 'baanve banve banwe', 'tiranve tiraanve', 'chauranve chauraanve', 'pachanve pachaanve', 'chhiyanve chhiyaanve', 'sattanve sattaanve', 'atthanve atthaanve', 'ninyanve ninyaanve',
   'sau sow',
 ]);
 
 export const DEVANAGARI_NUMBER_ALIASES: Readonly<Record<number, readonly string[]>> = Object.freeze({
-  0: ['शुन्य', 'जीरो'], 5: ['पांच'], 6: ['छः'], 15: ['पन्द्रह'], 18: ['अट्ठारह'],
-  19: ['उन्निस'], 27: ['सत्ताइस'], 28: ['अट्ठाइस'], 36: ['छ्त्तीस'],
-  44: ['चौंतालीस'], 51: ['इक्याबन'], 53: ['तिरेपन'], 54: ['चौबन'],
+  0: ['शुन्य', 'जीरो'], 5: ['पांच'], 6: ['छः', 'छै', 'छे'], 15: ['पन्द्रह'], 18: ['अट्ठारह'],
+  19: ['उन्निस'], 27: ['सत्ताइस'], 28: ['अट्ठाइस'], 29: ['उन्तीस'], 31: ['इक्तीस'], 36: ['छ्त्तीस'],
+  44: ['चौंतालीस'], 46: ['छयालीस'], 51: ['इक्याबन', 'इक्कावन'], 53: ['तिरेपन'], 54: ['चौबन'],
   57: ['सतावन'], 58: ['अटावन'], 59: ['उनसाठ'], 65: ['पैसठ'],
-  79: ['उनासी'], 91: ['इक्यानबे'], 97: ['सतानवे'], 98: ['अटानवे'],
+  79: ['उनासी'], 80: ['असी', 'आसी'], 90: ['नभे', 'नभभे', 'नब्वे'], 91: ['इक्यानबे'], 97: ['सतानवे'], 98: ['अटानवे'],
 });

@@ -6,3 +6,25 @@ services:
     ports:
       - "3000:80"
     restart: unless-stopped
+    depends_on:
+      speech:
+        condition: service_started
+  speech:
+    build:
+      context: .
+      dockerfile: server/speech/Dockerfile
+    environment:
+      SPEECH_BEAM_SIZE: "1"
+    volumes:
+      - speech-models:/models
+      - ./qa/stt-engine/hindi-small-ct2:/models/hindi-small-ct2:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/speech/status', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+
+volumes:
+  speech-models:

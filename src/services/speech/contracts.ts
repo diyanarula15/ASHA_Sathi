@@ -57,7 +57,8 @@ export type RecordingStatus =
 export type RecognitionErrorCode =
   | 'not-allowed' | 'audio-capture' | 'no-speech' | 'network' | 'language-not-supported'
   | 'service-not-allowed' | 'aborted' | 'unsupported' | 'offline' | 'restart-limit'
-  | 'start-failed' | 'connection-timeout' | 'service-not-ready' | 'insecure-context' | 'unknown'
+  | 'start-failed' | 'connection-timeout' | 'service-not-ready' | 'insecure-context'
+  | 'audio-too-large' | 'invalid-audio' | 'unknown'
 
 export type RecordingEndReason =
   | 'stopped' | 'silence' | 'max-duration' | 'no-speech' | 'error' | 'cancelled'
@@ -78,17 +79,25 @@ export type RecordingSnapshot = Readonly<{
   error: Readonly<{ code: RecognitionErrorCode; recoverable: boolean }> | null
   /** Provider-ranked alternatives, in memory only; never chosen by clinical plausibility. */
   alternatives?: readonly Readonly<{ run: number; resultIndex: number; texts: readonly string[] }>[]
+  /** Actual engine used for this recording, not the prospective default. */
+  provider?: 'local' | 'browser'
 }>
 
 /**
  * Framework-free adapter over window.SpeechRecognition / webkitSpeechRecognition
- * (lang hi-IN, interimResults true, continuous false, maxAlternatives 1) with
+ * (lang hi-IN, interimResults true, continuous false, maxAlternatives 3) with
  * controlled restarts. After cancel() no further onUpdate call is ever made.
  */
 export interface LiveRecognizer {
+  /** Ownership of the already-authorized stream transfers even when startup fails. */
+  startWithStream?(
+    options: { recordingId: string; isOnline: () => boolean; context?: string; hints?: readonly string[] },
+    onUpdate: (snapshot: RecordingSnapshot) => void,
+    stream: { getTracks(): Array<{ stop(): void }> },
+  ): boolean
   /** Never throws; failures arrive as an 'error' snapshot. Starting while active is a no-op returning false. */
   start(
-    options: { recordingId: string; isOnline: () => boolean },
+    options: { recordingId: string; isOnline: () => boolean; context?: string; hints?: readonly string[] },
     onUpdate: (snapshot: RecordingSnapshot) => void,
   ): boolean
   /** Graceful: accept final results for RECOGNITION_LIMITS.stopGraceMs, then 'completed'. */

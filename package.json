@@ -10,6 +10,8 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "dev:speech": "node scripts/dev-speech.mjs",
+    "dev:all": "node scripts/dev-all.mjs",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "lint": "eslint . --max-warnings 0",

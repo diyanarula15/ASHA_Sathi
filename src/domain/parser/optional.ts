@@ -1,8 +1,10 @@
 import type { EvidenceSpan, ParseContext } from '../engineContracts';
 import { mergeFindings, summarizeFindings } from '../findings';
 import { BP_ANCHORS, FOLLOW_UP_ANCHORS, MEDICINE_ALIASES, SYMPTOM_ALIASES } from '../language/aliases';
+import { normalizeMedicalTranscript } from '../language/medical';
 import { normalizeTranscript } from '../language/normalize';
-import type { FindingContext, FindingStatus, ReportedFinding } from '../types';
+import type { FindingContext, FindingStatus, ReportedFinding, VocabularySnapshot } from '../types';
+import { compileClinicalAliases } from '../vocabulary';
 import { candidate, clauseBounds, evidenceSpan, indices, missing, phraseMatches, sentenceBreaks, type ParsedField, type Token, type TokenMatch } from './common';
 
 /*
@@ -10,17 +12,23 @@ import { candidate, clauseBounds, evidenceSpan, indices, missing, phraseMatches,
  * Devanagari spellings match the same way. No cue here is tied to a test sentence.
  */
 const cues = (phrases: readonly string[]): readonly (readonly string[])[] =>
-  phrases.map((phrase) => normalizeTranscript(phrase).tokens.map(({ text }) => text));
+  phrases
+    .map((phrase) => normalizeTranscript(phrase).tokens.map(({ text }) => text))
+    .sort((a, b) => b.length - a.length);
 const wordSet = (list: readonly string[]): ReadonlySet<string> =>
   new Set(list.map((word) => normalizeTranscript(word).text));
 
-const NEGATIVE = wordSet(['nahi', 'nahin', 'naheen', 'नहीं', 'नही', 'नहि', 'not', 'no', 'बिना']);
+const NEGATIVE = wordSet(['nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना']);
 const COPULA_PHRASES = ['hai', 'hain', 'है', 'हैं', 'is'];
 const COPULA = wordSet(COPULA_PHRASES);
 /** Administration verbs. One list feeds both the classifier cues and consumption. */
 const ADMIN_PHRASES = [
   'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'administered',
-  'लगाया', 'लगाई', 'लगायी', 'lagaya', 'lagayi', 'lagai', 'lag gaya',
+  'दिया गया', 'दी गई', 'दिए गए', 'diya gaya',
+  'लगाया', 'लगाई', 'लगायी', 'लगा', 'लगी', 'लगे', 'lagaya', 'lagayi', 'lagai', 'laga', 'lagi', 'lage', 'lag gaya',
+  'लगवाया', 'लगवाई', 'लगवायी', 'lagwaya', 'lagwayi',
+  'ली', 'लिया', 'लिए', 'ले ली', 'ले लिया', 'li', 'liya', 'le li', 'le liya',
+  'खा ली', 'खाया', 'खाई', 'kha li',
   'distributed', 'supplied', 'वितरित', 'received', 'mila', 'mili', 'मिला', 'मिली',
 ];
 const ADMIN_CUES = cues(ADMIN_PHRASES);
@@ -36,12 +44,12 @@ const FUTURE_CUES = [...FUTURE_AUX_CUES, ...PLAN_VERB_CUES];
 const PROGRESSIVE_CUES = cues(['raha hai', 'rahi hai', 'rahe hai', 'rahe hain', 'रहा है', 'रही है', 'रहे हैं']);
 const COPULA_CUES = cues(COPULA_PHRASES);
 /** Verb-like tokens that state a fact; the first one after a mention closes its own clause. */
-const PREDICATE_CUES = [...COPULA_CUES, ...PROGRESSIVE_CUES, ...ADMIN_CUES, ...FUTURE_CUES];
+const PREDICATE_CUES = [...COPULA_CUES, ...PROGRESSIVE_CUES, ...ADMIN_CUES, ...FUTURE_CUES].sort((a, b) => b.length - a.length);
 const COORDINATORS = wordSet(['aur', 'और', 'and', 'tatha', 'तथा']);
 const ALTERNATIVES = wordSet(['ya', 'या', 'or']);
 const BHI = wordSet(['bhi', 'भी']);
 
-const QUESTION = cues(['ya nahi', 'या नहीं', 'ki nahi', 'kya', 'क्या']);
+const QUESTION = cues(['ya nahi', 'या नहीं', 'ki nahi', 'कि नहीं', 'की नहीं', 'kya', 'क्या']);
 const UNCERTAIN = cues([
   'ho sakti', 'ho sakta', 'ho sakte', 'हो सकती', 'हो सकता', 'हो सकते',
   'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
@@ -49,7 +57,7 @@ const UNCERTAIN = cues([
 ]);
 const HISTORY = cues(['pehle', 'पहले', 'pichhle', 'पिछले']);
 const PAST_COPULA = cues(['tha', 'thi', 'था', 'थी', 'was']);
-const CURRENT = cues(['ab bhi', 'abhi bhi', 'अब भी', 'still']);
+const CURRENT = cues(['ab bhi', 'abhi bhi', 'अब भी', 'अभी भी', 'still']);
 const CONDITIONAL = cues([
   'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'hone par', 'hone pe', 'होने पर', 'होने पे',
   'ho to', 'ho toh', 'हो तो', 'ho jaye to', 'jab', 'जब', 'when',
@@ -57,18 +65,25 @@ const CONDITIONAL = cues([
 const INSTRUCTION = cues(['batana', 'batayen', 'bataye', 'बताना', 'बताएं', 'बताएँ', 'dikhana', 'दिखाना', 'dhyan rakhna', 'सलाह', 'salah', 'advice', 'advised', 'recommended']);
 const DISCUSSION = cues(['baat', 'बात', 'baare', 'bare', 'बारे', 'samjhaya', 'समझाया', 'jaankari', 'जानकारी', 'discussed', 'discuss', 'zikr', 'जिक्र', 'ज़िक्र']);
 /** Clause-interrupting cues: a predicate before one of these closes the fact it states. */
-const INTERRUPTING = [...CONDITIONAL, ...INSTRUCTION, ...DISCUSSION];
+const INTERRUPTING = [...CONDITIONAL, ...INSTRUCTION, ...DISCUSSION].sort((a, b) => b.length - a.length);
 
 /** Words that may precede a mention inside the same clause and belong to its scope. */
 const QUALIFIER = wordSet([
-  'nahi', 'nahin', 'naheen', 'नहीं', 'नही', 'नहि', 'not', 'no', 'बिना',
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना',
   'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
   'kya', 'क्या', 'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'jab', 'जब', 'when',
   'pehle', 'पहले', 'pichhle', 'पिछले', 'ab', 'abhi', 'bhi', 'अब', 'भी', 'still',
 ]);
 
-const GENERAL_SYMPTOM_ABSENCE = ['no symptoms', 'koi lakshan nahi', 'कोई लक्षण नहीं'];
-const GENERAL_MEDICINE_ABSENCE = ['no medicines given', 'koi dawa nahi di', 'कोई दवा नहीं दी'];
+const GENERAL_SYMPTOM_ABSENCE = [
+  'no symptoms', 'no symptom', 'koi lakshan nahi', 'कोई लक्षण नहीं',
+  'koi dikkat nahi', 'कोई दिक्कत नहीं',
+];
+const GENERAL_MEDICINE_ABSENCE = [
+  'no medicines given', 'no medicine given', 'no medicine',
+  'koi dawa nahi di', 'कोई दवा नहीं दी',
+  'koi dawai nahi di', 'कोई दवाई नहीं दी', 'कोई दवा नहीं मिली',
+];
 
 type Mention = TokenMatch & { code: string; general: boolean };
 type Group = { members: Mention[]; alternative: boolean; joiners: number[] };
@@ -87,12 +102,36 @@ function findMentions(tokens: readonly Token[], aliases: Readonly<Record<string,
   return kept;
 }
 
-function symptomMentionsOf(tokens: readonly Token[]): Mention[] {
-  return findMentions(tokens, { ...SYMPTOM_ALIASES, all_symptoms_absent: GENERAL_SYMPTOM_ABSENCE });
+function mergeAliases<K extends string>(
+  builtIn: Readonly<Record<K, readonly string[]>>,
+  custom: Partial<Record<K, readonly string[]>>,
+): Record<K, readonly string[]> {
+  const merged = {} as Record<K, readonly string[]>;
+  for (const code of Object.keys(builtIn) as K[]) {
+    const extra = custom[code];
+    if (!extra?.length) {
+      merged[code] = builtIn[code];
+      continue;
+    }
+    const combined = new Set<string>(builtIn[code]);
+    for (const alias of extra) {
+      combined.add(alias);
+      const medicalNorm = normalizeMedicalTranscript(alias).text;
+      if (medicalNorm) combined.add(medicalNorm);
+    }
+    merged[code] = [...combined];
+  }
+  return merged;
 }
 
-function medicineMentionsOf(tokens: readonly Token[]): Mention[] {
-  return findMentions(tokens, { ...MEDICINE_ALIASES, all_medicines_absent: GENERAL_MEDICINE_ABSENCE });
+function symptomMentionsOf(tokens: readonly Token[], vocabulary?: VocabularySnapshot): Mention[] {
+  const custom = compileClinicalAliases(vocabulary).symptoms;
+  return findMentions(tokens, { ...mergeAliases(SYMPTOM_ALIASES, custom), all_symptoms_absent: GENERAL_SYMPTOM_ABSENCE });
+}
+
+function medicineMentionsOf(tokens: readonly Token[], vocabulary?: VocabularySnapshot): Mention[] {
+  const custom = compileClinicalAliases(vocabulary).medicines;
+  return findMentions(tokens, { ...mergeAliases(MEDICINE_ALIASES, custom), all_medicines_absent: GENERAL_MEDICINE_ABSENCE });
 }
 
 /** End index of a cue starting at `index`, or null when no cue starts there. */
@@ -150,25 +189,70 @@ function groupMentions(tokens: readonly Token[], mentions: readonly Mention[]): 
   return groups;
 }
 
+function closingCueEndAt(words: readonly string[], index: number): number | null {
+  const predicateEnd = cueEndAt(words, index, PREDICATE_CUES);
+  if (predicateEnd !== null) return predicateEnd;
+  return NEGATIVE.has(words[index] ?? '') ? index + 1 : null;
+}
+
+const TRAILING_FINITE_VERBS = wordSet([
+  'है', 'हैं', 'था', 'थी', 'थे',
+  'दिया', 'दी', 'दिए', 'दिये', 'देना', 'देनी',
+  'लगा', 'लगी', 'लगे', 'लगाया', 'लगाई', 'लगायी',
+  'मिला', 'मिली', 'करना', 'करनी', 'आना', 'मिलना',
+  'hai', 'hain', 'tha', 'thi', 'the',
+  'diya', 'di', 'diye', 'dena', 'deni', 'laga', 'lagi', 'lagaya', 'lagayi', 'lagai',
+  'mila', 'mili', 'karna', 'karni', 'aana', 'milna',
+]);
+const NON_CONTENT_TAIL = new Set([
+  ...sentenceBreaks, ':', '/', '-',
+  ...COPULA, 'tha', 'thi', 'the', 'था', 'थी', 'थे', 'was', 'were', 'be', 'am', 'are', 'hoon', 'हूँ',
+  ...QUALIFIER, ...COORDINATORS, ...ALTERNATIVES, ...BHI,
+  'अभी', 'ही', 'तो', 'toh', 'tak', 'तक',
+  'गया', 'गई', 'गए', 'हुआ', 'हुई', 'हुए', 'gaya', 'gayi', 'gai', 'gaye', 'hua', 'hui', 'hue',
+]);
+
+function hasTrailingFiniteClause(tailWords: readonly string[]): boolean {
+  if (tailWords.length < 2) return false;
+  const first = tailWords[0]!;
+  if (COORDINATORS.has(first) || NEGATIVE.has(first) || BHI.has(first)) return false;
+  if (
+    containsCue(tailWords, CURRENT)
+    || containsCue(tailWords, QUESTION)
+    || containsCue(tailWords, UNCERTAIN)
+    || containsCue(tailWords, HISTORY)
+    || tailWords.some((word) => ALTERNATIVES.has(word))
+  ) {
+    return false;
+  }
+  let seenContent = false;
+  for (const word of tailWords) {
+    if (seenContent && TRAILING_FINITE_VERBS.has(word)) return true;
+    if (!NON_CONTENT_TAIL.has(word)) seenContent = true;
+  }
+  return false;
+}
+
 /**
- * Where a predicate (copula, progressive, administration or plan verb) closes the fact it
- * states. When an interrupting cue (conditional, instruction, discussion) follows that
- * predicate, the later cue starts a separate clause; the predicate run ends the fact here.
+ * Where a predicate (copula, progressive, administration, negative or plan verb) closes the fact it
+ * states. When an interrupting cue (conditional, instruction, discussion) or a new unpunctuated
+ * finite clause follows that predicate, the predicate run ends the fact here.
  */
 function predicateCut(tokens: readonly Token[], first: Mention, last: Mention, end: number): number | null {
   const words = tokens.map(({ text }) => text);
   for (let index = first.start; index < end; index += 1) {
-    if (cueEndAt(words, index, PREDICATE_CUES) === null) continue;
+    if (closingCueEndAt(words, index) === null) continue;
     let predicateEnd = index;
-    let next = cueEndAt(words, predicateEnd, PREDICATE_CUES);
+    let next = closingCueEndAt(words, predicateEnd);
     while (next !== null) {
       predicateEnd = next;
-      next = cueEndAt(words, predicateEnd, PREDICATE_CUES);
+      next = closingCueEndAt(words, predicateEnd);
     }
     const cut = Math.min(end, Math.max(predicateEnd, last.end));
     for (let probe = cut; probe < end; probe += 1) {
       if (cueEndAt(words, probe, INTERRUPTING) !== null) return cut;
     }
+    if (hasTrailingFiniteClause(words.slice(cut, end))) return cut;
     return null;
   }
   return null;
@@ -197,13 +281,6 @@ function classify(tokens: readonly Token[], unit: Unit, medicine: boolean): Outc
   const attachedQuestion = tokens[unit.range.start - 1]?.text === '?' || tokens[unit.range.end]?.text === '?';
   if (attachedQuestion || has(QUESTION)) return { status: 'ambiguous', context: 'question' };
   if (has(UNCERTAIN)) return { status: 'ambiguous', context: 'uncertain' };
-  if ((has(HISTORY) || has(PAST_COPULA)) && !has(CURRENT)) return { status: 'ambiguous', context: 'historical' };
-  if (unit.alternative || segment.some((word) => ALTERNATIVES.has(word)) || ALTERNATIVES.has(tokens[unit.range.start - 1]?.text ?? '')) {
-    return { status: 'ambiguous', context: 'alternative' };
-  }
-  if (has(CONDITIONAL)) return { status: 'not_reported', context: 'conditional' };
-  if (has(INSTRUCTION)) return { status: 'not_reported', context: 'instruction' };
-  if (has(DISCUSSION)) return { status: 'not_reported', context: 'discussion' };
   // A participle directly followed by a future auxiliary ("lagaya jayega") is one planned
   // passive predicate, not a completed administration.
   const completedAdmin = segment.some((_, index) => {
@@ -211,9 +288,18 @@ function classify(tokens: readonly Token[], unit: Unit, medicine: boolean): Outc
     const englishFuture = segment[index - 1] === 'will' || (segment[index - 1] === 'be' && segment[index - 2] === 'will');
     return end !== null && !englishFuture && cueEndAt(segment, end, FUTURE_AUX_CUES) === null;
   });
+  // Completed past-tense medicine administration ("IFA diya tha") is reported unless explicitly historical ("pehle ...").
+  const historical = has(HISTORY) || (has(PAST_COPULA) && !(medicine && completedAdmin));
+  if (historical && !has(CURRENT)) return { status: 'ambiguous', context: 'historical' };
+  if (unit.alternative || segment.some((word) => ALTERNATIVES.has(word)) || ALTERNATIVES.has(tokens[unit.range.start - 1]?.text ?? '')) {
+    return { status: 'ambiguous', context: 'alternative' };
+  }
+  if (has(CONDITIONAL)) return { status: 'not_reported', context: 'conditional' };
+  if (has(INSTRUCTION)) return { status: 'not_reported', context: 'instruction' };
+  if (has(DISCUSSION)) return { status: 'not_reported', context: 'discussion' };
   if (medicine && completedAdmin && has(FUTURE_CUES)) return { status: 'ambiguous', context: 'contradictory' };
   if (medicine && has(FUTURE_CUES)) return { status: 'not_reported', context: 'planned' };
-  if (medicine && !completedAdmin && !has(ADMIN_CUES)) {
+  if (medicine && !unit.general && !completedAdmin && !has(ADMIN_CUES)) {
     // "IFA diya aur TT bhi": "also" after a coordinator cannot be attributed to a verb-less medicine.
     const afterCoordinator = COORDINATORS.has(tokens[unit.prefixStart - 1]?.text ?? '');
     if (afterCoordinator && segment.some((word) => BHI.has(word))) return { status: 'ambiguous', context: 'uncertain' };
@@ -254,9 +340,9 @@ const contradictory = (): Outcome => ({ status: 'ambiguous', context: 'contradic
 
 function parseOptional(field: 'symptoms' | 'medicinesGiven', transcript: string, tokens: readonly Token[], context: ParseContext): ParsedField<string[]> {
   const medicine = field === 'medicinesGiven';
-  const own = medicine ? medicineMentionsOf(tokens) : symptomMentionsOf(tokens);
+  const own = medicine ? medicineMentionsOf(tokens, context.vocabulary) : symptomMentionsOf(tokens, context.vocabulary);
   if (!own.length) return missing();
-  const other = medicine ? symptomMentionsOf(tokens) : medicineMentionsOf(tokens);
+  const other = medicine ? symptomMentionsOf(tokens, context.vocabulary) : medicineMentionsOf(tokens, context.vocabulary);
   const anchors: TokenMatch[] = [...own, ...other, ...phraseMatches(tokens, BP_ANCHORS), ...phraseMatches(tokens, FOLLOW_UP_ANCHORS)];
 
   const units: Unit[] = groupMentions(tokens, own).map((group) => ({
@@ -265,6 +351,34 @@ function parseOptional(field: 'symptoms' | 'medicinesGiven', transcript: string,
     general: group.members[0]!.general,
   }));
   const outcomes: Outcome[] = units.map((unit) => classify(tokens, unit, medicine));
+  // "bukhaar hua tha, ab bhi hai": comma-separated current continuation settles past-copula symptoms.
+  if (!medicine) {
+    units.forEach((unit, index) => {
+      const outcome = outcomes[index]!;
+      if (outcome.status !== 'ambiguous' || outcome.context !== 'historical') return;
+      const segment = tokens.slice(unit.range.start, unit.range.end).map(({ text }) => text);
+      if (containsCue(segment, HISTORY) || !containsCue(segment, PAST_COPULA)) return;
+      if (tokens[unit.range.end]?.text !== ',') return;
+      const nextStart = unit.range.end + 1;
+      const nextClauseBounds = clauseBounds(tokens, nextStart, false);
+      const nextAnchor = anchors.filter((anchor) => anchor.start >= nextStart).sort((a, b) => a.start - b.start)[0];
+      if (nextAnchor && nextAnchor.start < nextClauseBounds.end
+        && walkBack(tokens, nextAnchor.start, nextStart) <= nextStart) {
+        return;
+      }
+      const nextEnd = Math.min(nextClauseBounds.end, nextAnchor?.start ?? Number.POSITIVE_INFINITY);
+      const nextSegment = tokens.slice(nextStart, nextEnd).map(({ text }) => text);
+      if (cueEndAt(nextSegment, 0, CURRENT) === null) return;
+      if (nextSegment.some((word) => NEGATIVE.has(word))
+        || containsCue(nextSegment, QUESTION)
+        || containsCue(nextSegment, UNCERTAIN)
+        || tokens[nextEnd]?.text === '?') {
+        return;
+      }
+      outcomes[index] = { status: 'present', context: 'reported' };
+      unit.range = { start: unit.range.start, end: nextEnd };
+    });
+  }
   // Repeated predicates do not turn an either/or into two established facts.
   for (let index = 1; index < units.length; index += 1) {
     const previous = units[index - 1]!;
@@ -273,6 +387,19 @@ function parseOptional(field: 'symptoms' | 'medicinesGiven', transcript: string,
     if (between.some(({ text }) => ALTERNATIVES.has(text)) && !between.some(({ text }) => sentenceBreaks.has(text))) {
       outcomes[index - 1] = { status: 'ambiguous', context: 'alternative' };
       outcomes[index] = { status: 'ambiguous', context: 'alternative' };
+    }
+  }
+
+  // "bleeding nahi hai aur sir dard bhi": bare coordinated symptom with "bhi" after an absent unit is ambiguous.
+  if (!medicine) {
+    for (let index = 1; index < units.length; index += 1) {
+      if (outcomes[index - 1]?.status !== 'absent' || outcomes[index]?.status !== 'present') continue;
+      const unit = units[index]!;
+      const segment = tokens.slice(unit.range.start, unit.range.end).map(({ text }) => text);
+      const afterCoordinator = COORDINATORS.has(tokens[unit.prefixStart - 1]?.text ?? '');
+      if (afterCoordinator && !containsCue(segment, PREDICATE_CUES) && !segment.some((word) => NEGATIVE.has(word)) && segment.some((word) => BHI.has(word))) {
+        outcomes[index] = { status: 'ambiguous', context: 'uncertain' };
+      }
     }
   }
 

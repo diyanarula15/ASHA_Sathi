@@ -11,6 +11,9 @@ test-results/
 *.log
 .npm/
 .cache/
+__pycache__/
+*.pyc
+.venv/
 
 # Local agent work, generated QA evidence and test reports
 qa/

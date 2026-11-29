@@ -4,6 +4,13 @@ import { registerCopy } from './locale';
 
 /** Hindi copy for the live voice control. Shown only from real recognition state. */
 export const voiceCopy = {
+  localEngine: 'स्थानीय Whisper · रिकॉर्डिंग रोकने के बाद पहचान होगी',
+  localEngineWithModel: (model: string) => `स्थानीय Whisper (${model}) · रिकॉर्डिंग रोकने के बाद पहचान होगी`,
+  browserEngine: 'ब्राउज़र आवाज़ पहचान · फ़ॉलबैक',
+  browserFallbackTip: 'छोटे वाक्यों में साफ़ बोलें और आगे बढ़ने से पहले पाठ जाँच लें।',
+  alternativesTitle: 'सुने गए अन्य विकल्प',
+  modelLoading: 'स्थानीय मॉडल तैयार हो रहा है · अभी ब्राउज़र फ़ॉलबैक',
+  modelLoadingNoFallback: 'स्थानीय मॉडल तैयार हो रहा है…',
   labels: {
     start: 'बोलना शुरू करें',
     confirmation: 'बोलकर जवाब दें',
@@ -12,6 +19,7 @@ export const voiceCopy = {
   connecting: 'तैयार हो रहा है…',
   recording: 'रिकॉर्डिंग चल रही है',
   listening: 'सुन रहे हैं…',
+  localProcessing: 'स्थानीय हिंदी मॉडल आवाज़ पढ़ रहा है…',
   processing: 'जानकारी तैयार हो रही है…',
   stop: 'रोकें',
   cancel: 'रद्द करें',
@@ -41,11 +49,20 @@ export const voiceCopy = {
     network: 'आवाज़ सेवा से नेटवर्क कनेक्शन नहीं बन पाया या टूट गया। इंटरनेट और ब्राउज़र की सेवा जाँचें।',
     notAllowed: 'माइक की अनुमति नहीं मिली। लिखकर भरें।',
     audioCapture: 'माइक उपलब्ध नहीं है। लिखकर भरें।',
+    audioTooLarge: 'रिकॉर्डिंग बहुत बड़ी है। छोटी रिकॉर्डिंग में फिर बोलिए।',
+    invalidAudio: 'ऑडियो पढ़ा नहीं जा सका। फिर बोलकर कोशिश करें या लिखकर भरें।',
     fallback: 'रिकॉर्डिंग रुक गई। फिर कोशिश करें या लिखकर भरें।',
   },
 } as const;
 
 registerCopy(voiceCopy, {
+  localEngine: 'Local Whisper · transcribes after recording stops',
+  localEngineWithModel: (model: string) => `Local Whisper (${model}) · transcribes after recording stops`,
+  browserEngine: 'Browser speech recognition · fallback',
+  browserFallbackTip: 'Speak clearly in short sentences and check the text before continuing.',
+  alternativesTitle: 'Other heard options',
+  modelLoading: 'Local model loading · browser fallback for now',
+  modelLoadingNoFallback: 'Local model loading…',
   labels: {
     start: 'Start speaking',
     confirmation: 'Answer by voice',
@@ -54,6 +71,7 @@ registerCopy(voiceCopy, {
   connecting: 'Getting ready…',
   recording: 'Recording',
   listening: 'Listening…',
+  localProcessing: 'Local Hindi model is transcribing…',
   processing: 'Preparing details…',
   stop: 'Stop',
   cancel: 'Cancel',
@@ -83,6 +101,8 @@ registerCopy(voiceCopy, {
     network: 'The speech service could not connect or lost its network connection. Check internet and browser service availability.',
     notAllowed: 'Mic permission was not given. Type it in.',
     audioCapture: 'Mic is not available. Type it in.',
+    audioTooLarge: 'The recording is too large. Try a shorter recording.',
+    invalidAudio: 'The audio could not be read. Try speaking again or type it in.',
     fallback: 'Recording stopped. Try again or type it in.',
   },
 });
@@ -97,5 +117,7 @@ export function failureMessage(code: RecognitionErrorCode | undefined): string {
   if (code === 'network' || code === 'offline') return voiceCopy.failure.network;
   if (code === 'not-allowed') return voiceCopy.failure.notAllowed;
   if (code === 'audio-capture') return voiceCopy.failure.audioCapture;
+  if (code === 'audio-too-large') return voiceCopy.failure.audioTooLarge;
+  if (code === 'invalid-audio') return voiceCopy.failure.invalidAudio;
   return voiceCopy.failure.fallback;
 }

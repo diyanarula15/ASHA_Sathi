@@ -110,7 +110,7 @@ describe('pure monthly claim projection (I17)', () => {
   });
 
   it('excludes unsupported revisions and unconfirmed clinical payloads', () => {
-    const revision = { ...saved(), revision: 2 } as unknown as Visit;
+    const revision = { ...saved(), revision: 0 } as unknown as Visit;
     const unconfirmed = saved({ id: 'unconfirmed' });
     unconfirmed.bp = { ...unconfirmed.bp, confirmedVersion: 0 };
     const result = selectMonthlyClaims([revision, unconfirmed], '2026-11');

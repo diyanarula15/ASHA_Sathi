@@ -16,11 +16,32 @@ export function createSimulatedRemoteAdapter(repository: LocalVisitRepository): 
     async upsert(visit, signal) {
       signal?.throwIfAborted();
       const snapshot = repository.getSnapshot();
-      const matches = (record: Visit) => record.id === visit.id && record.revision === visit.revision;
-      const local = snapshot?.savedVisits.find(matches);
-      const remote = snapshot?.remoteVisits.find(matches);
-      if (!local || !sameImmutableVisit(local, visit) || (remote && !sameImmutableVisit(remote, visit))) {
+      const local = snapshot?.savedVisits.find((record) => record.id === visit.id && record.revision === visit.revision);
+      const remote = snapshot?.remoteVisits.find((record) => record.id === visit.id);
+      if (!local || !sameImmutableVisit(local, visit)) {
         throw new RemoteVisitConflict('Invalid or conflicting simulated remote revision');
+      }
+      if (remote) {
+        if (remote.revision === visit.revision) {
+          if (!sameImmutableVisit(remote, visit)) {
+            throw new RemoteVisitConflict('Conflicting simulated remote revision');
+          }
+          return { visitId: visit.id, revision: visit.revision };
+        }
+        if (remote.revision > visit.revision) {
+          throw new RemoteVisitConflict('Older revision cannot overwrite newer simulated remote revision');
+        }
+        const activeReq = snapshot?.correctionRequests?.find(
+          (req) => req.visitId === visit.id && req.status === 'resubmitted_locally'
+            && req.targetRevision === remote.revision && req.replacementRevision === visit.revision,
+        );
+        if (!activeReq || visit.revision !== remote.revision + 1) {
+          throw new RemoteVisitConflict('Replacement revision lacks an active local correction submission');
+        }
+        return { visitId: visit.id, revision: visit.revision };
+      }
+      if (visit.revision !== 1) {
+        throw new RemoteVisitConflict('Unexpected unseeded revision');
       }
       return { visitId: visit.id, revision: visit.revision };
     },

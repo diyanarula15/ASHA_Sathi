@@ -181,7 +181,7 @@ export function getRecordFingerprint(visit: Visit): string {
 function validIdentity(identity: DraftIdentity): boolean {
   return typeof identity.id === 'string' && identity.id.trim().length > 0
     && typeof identity.beneficiaryId === 'string' && identity.beneficiaryId.trim().length > 0
-    && identity.visitType === 'ANC' && identity.revision === 1
+    && identity.visitType === 'ANC' && Number.isSafeInteger(identity.revision) && identity.revision >= 1
     && [1, 2, 3, 4].includes(identity.ancStage) && isISODate(identity.visitDate);
 }
 
@@ -211,18 +211,67 @@ function isPresentCandidate(state: EngineState, field: RequiredField): boolean {
     && validateClinicalField(field, value.value, state.visit.visitDate).valid;
 }
 
+/** Builds a working draft for the next revision, carrying forward previously confirmed values without forging new measurements. */
+export function createCorrectionWorkingVisit(
+  source: Visit,
+  requestedFields: readonly ClinicalField[],
+): Visit {
+  const invalidateRequested = <T>(name: ClinicalField, field: Field<T>): Field<T> => {
+    if (!requestedFields.includes(name) || field.state !== 'confirmed') return freezeClone(field);
+    return freezeClone({ ...field, state: 'needs_confirmation', confirmedVersion: null, confirmedAt: null });
+  };
+  return freezeClone({
+    ...source,
+    revision: source.revision + 1,
+    savedAt: null,
+    bp: invalidateRequested('bp', source.bp),
+    monthsPregnant: invalidateRequested('monthsPregnant', source.monthsPregnant),
+    followUpDate: invalidateRequested('followUpDate', source.followUpDate),
+    symptoms: invalidateRequested('symptoms', source.symptoms),
+    medicinesGiven: invalidateRequested('medicinesGiven', source.medicinesGiven),
+    flags: [],
+    ruleVersion: '',
+    status: 'working',
+    syncStatus: 'not_queued',
+    verificationStatus: 'not_submitted',
+    syncedAt: null,
+    verifiedAt: null,
+    verifiedRevision: null,
+  });
+}
+
 export function initializeEngine(draft: Visit, sessionId: string): EngineState {
   if (!validWorkingVisit(draft) || !sessionId.trim()) {
     throw new TypeError('A selected working ANC draft and non-empty session ID are required.');
   }
   const visit = freezeClone(draft);
+  const confirmationReceipts: Partial<Record<RequiredField, ConfirmationReceipt>> = {};
+  if (visit.revision > 1) {
+    for (const field of REQUIRED_FIELD_ORDER) {
+      const val = visit[field];
+      if (val.state === 'confirmed' && val.confirmedVersion === val.version
+        && isUTCInstant(val.confirmedAt) && Date.parse(val.confirmedAt) >= Date.parse(visit.createdAt)
+        && val.value !== null && validMetadata(val) && validateClinicalField(field, val.value, visit.visitDate).valid) {
+        confirmationReceipts[field] = {
+          draftId: visit.id,
+          beneficiaryId: visit.beneficiaryId,
+          sessionId,
+          promptId: `${sessionId}:carry:${field}`,
+          field,
+          version: val.version,
+          valueKey: fieldValueKey(field, val),
+          confirmedAt: val.confirmedAt,
+        };
+      }
+    }
+  }
   return freezeClone({
     visit,
     identity: identityOf(visit),
     sessionId,
     promptSequence: 0,
     activePrompt: null,
-    confirmationReceipts: {},
+    confirmationReceipts,
     acknowledgement: null,
     requestSequence: 0,
     activeParseRequest: null,
@@ -393,8 +442,14 @@ export function tryApplyTargetedParseResult<K extends ClinicalField>(
     return { state, outcome: 'rejected', reason: 'TARGET_VERSION_STALE' };
   }
   const next = replaceFieldCandidate(state, field, mergeOptionalTargetCandidate(state, field, result.candidate));
-  const notes = [next.visit.notes, result.notes].filter(Boolean).join('\n');
-  const transcript = [next.visit.transcript, result.transcript].filter(Boolean).join('\n');
+  const appliedState = next.visit[field].state;
+  const actionable = appliedState !== 'invalid' && (
+    result.candidate.state === 'needs_confirmation'
+    || result.candidate.state === 'ambiguous'
+    || (isOptionalField(field) && result.candidate.state === 'missing')
+  );
+  const notes = actionable ? [next.visit.notes, result.notes].filter(Boolean).join('\n') : next.visit.notes;
+  const transcript = actionable ? [next.visit.transcript, result.transcript].filter(Boolean).join('\n') : next.visit.transcript;
   return {
     state: freezeClone({ ...updateNotes(next, notes, transcript), activeParseRequest: null }),
     outcome: 'applied',
@@ -451,11 +506,22 @@ export function updateNotes(state: EngineState, notes: string, transcript = stat
 export function interpretConfirmationResponse(text: string): 'yes' | 'no' | 'ambiguous' | 'none' {
   const response = normalizeText(text).replace(/[.,!?।]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!response) return 'none';
-  const yes = /(?:^|\s)(?:haan|han|ha|हाँ|हां|yes)(?:\s|$)/u.test(response);
-  const no = /(?:^|\s)(?:nahin|nahi|na|नहीं|नही|no)(?:\s|$)/u.test(response);
+  const yes = /(?:^|\s)(?:haan|han|ha|हाँ|हां|yes|sahi|सही|theek|thik|ठीक|correct|ok|okay)(?:\s|$)/u.test(response);
+  const no = /(?:^|\s)(?:nahin|nahi|na|नहीं|नही|ना|no|galat|गलत|wrong)(?:\s|$)/u.test(response);
   if (yes && no) return 'ambiguous';
-  const acceptedYes = ['haan', 'han', 'ha', 'हाँ', 'हां', 'yes', 'ji haan', 'जी हाँ', 'जी हां', 'haan sahi hai', 'हाँ सही है', 'हां सही है'];
-  const acceptedNo = ['nahin', 'nahi', 'na', 'नहीं', 'नही', 'no', 'ji nahi', 'ji nahin', 'जी नहीं'];
+  const acceptedYes = [
+    'haan', 'han', 'ha', 'हाँ', 'हां', 'yes', 'ji', 'जी',
+    'ji haan', 'ji han', 'जी हाँ', 'जी हां', 'haan ji', 'han ji', 'हाँ जी', 'हां जी',
+    'haan sahi hai', 'हाँ सही है', 'हां सही है', 'sahi hai', 'सही है',
+    'theek hai', 'thik hai', 'ठीक है', 'haan theek hai', 'हाँ ठीक है', 'हां ठीक है',
+    'correct', 'ok', 'okay', 'बिल्कुल सही', 'bilkul sahi',
+  ];
+  const acceptedNo = [
+    'nahin', 'nahi', 'na', 'नहीं', 'नही', 'ना', 'no',
+    'ji nahi', 'ji nahin', 'जी नहीं', 'जी नही', 'nahi nahi', 'नहीं नहीं',
+    'galat hai', 'गलत है', 'nahi galat hai', 'nahin galat hai', 'नहीं गलत है', 'नही गलत है',
+    'wrong', 'बदलें', 'नहीं बदलें', 'nahi badlen',
+  ];
   if (acceptedYes.includes(response)) return 'yes';
   if (acceptedNo.includes(response)) return 'no';
   return 'none';

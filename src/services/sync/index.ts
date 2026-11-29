@@ -1,6 +1,6 @@
 import { systemClock, type Clock } from '../../domain/clock';
 import { isUTCInstant } from '../../domain/date';
-import type { OutboxItem, Visit } from '../../domain/types';
+import type { CorrectionRequest, OutboxItem, Visit } from '../../domain/types';
 import type { LocalVisitRepository, PersistenceErrorCode } from '../persistence/contracts';
 import {
   createSimulatedRemoteAdapter, RemoteVisitConflict, type RemoteVisitAdapter, type SyncAcknowledgment,
@@ -131,9 +131,26 @@ export function createSyncRunner({
         : { ...visit, syncStatus: change.status };
       const savedVisits = snapshot.savedVisits.map((record) => record === visit ? next : record);
       if (change.status === 'synced') {
+        const hasRemote = snapshot.remoteVisits.some((record) => record.id === next.id);
+        const remoteVisits = hasRemote
+          ? snapshot.remoteVisits.map((record) => record.id === next.id ? next : record)
+          : [...snapshot.remoteVisits, next];
+        const correctionRequests: CorrectionRequest[] = (snapshot.correctionRequests ?? []).map((req) =>
+          req.visitId === next.id && req.status === 'resubmitted_locally' && req.replacementRevision === next.revision
+            ? {
+              ...req,
+              deliveredToLocal: true,
+              deliveredAt: req.deliveredAt ?? change.syncedAt,
+              status: 'resolved_after_sync',
+            }
+            : req,
+        );
         return {
-          ...snapshot, savedVisits, remoteVisits: [...snapshot.remoteVisits, next],
+          ...snapshot,
+          savedVisits,
+          remoteVisits,
           outbox: snapshot.outbox.filter((queued) => !isSameItem(queued, item)),
+          correctionRequests,
         };
       }
       return {
@@ -174,6 +191,10 @@ export function createSyncRunner({
     const attempted = new Set<string>();
     const key = (item: OutboxItem) => JSON.stringify([item.visitId, item.revision]);
     try {
+      if (continueRun(run) && repository.getSnapshot()?.correctionRequests?.some((req) => !req.deliveredToLocal)) {
+        const delivered = repository.deliverCorrectionRequests();
+        if (!delivered.ok) error = delivered.code;
+      }
       while (continueRun(run)) {
         const item = repository.getSnapshot()?.outbox.find((queued) => !attempted.has(key(queued)));
         if (!item) break;
@@ -241,7 +262,9 @@ export function createSyncRunner({
     run(): Promise<void> {
       const existing = activeRuns.get(repository);
       if (existing) return existing.promise;
-      if (!canSync() || !repository.getSnapshot()?.outbox.length) return Promise.resolve();
+      const snap = repository.getSnapshot();
+      const hasUndelivered = snap?.correctionRequests?.some((req) => !req.deliveredToLocal) ?? false;
+      if (!canSync() || (!(snap?.outbox.length) && !hasUndelivered)) return Promise.resolve();
 
       const run: Run = {
         generation: repository.getGeneration(),
@@ -250,18 +273,19 @@ export function createSyncRunner({
         promise: Promise.resolve().then(() => drain(run)),
         unsubscribe: () => {},
       };
-      active = run;
-      activeRuns.set(repository, run);
       run.unsubscribe = repository.subscribe(() => {
         if (!isCurrent(run) || !canSync()) cancel();
       });
+      active = run;
+      activeRuns.set(repository, run);
       publish(true, null);
       return run.promise;
     },
-    cancel,
-    setOnline(available: boolean) {
-      online = available;
-      if (!online) cancel();
+    setOnline(next: boolean) {
+      if (online === next) return;
+      online = next;
+      if (!next) cancel();
     },
+    cancel,
   };
 }

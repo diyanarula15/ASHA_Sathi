@@ -22,7 +22,16 @@ function canonicalize(value: string): string {
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/،/g, ',')
-    .replace(/[\u200B\uFEFF]/g, ' ');
+    .replace(/[\u200B\uFEFF]/g, ' ')
+    .replace(/[\u200C\u200D]/g, '')
+    // Normalize common Hindi nukta letters (preserving ड़/ढ़ used in 38, 48, 67, 68).
+    .replace(/\u0958/g, 'क')
+    .replace(/\u0959/g, 'ख')
+    .replace(/\u095A/g, 'ग')
+    .replace(/\u095B/g, 'ज')
+    .replace(/\u095E/g, 'फ')
+    .replace(/([कखगजफ])\u093C/g, '$1')
+    .replace(/\u0901/g, '\u0902');
 }
 
 /**

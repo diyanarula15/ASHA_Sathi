@@ -15,6 +15,7 @@ export const claimsText = {
   limitation: 'यह केवल दावा गणना का ड्राफ्ट है। सरकारी जमा और भुगतान उपलब्ध नहीं हैं।',
   summaryLabel: 'मासिक दावा सारांश',
   stagesLabel: 'ANC चरण के अनुसार दावा',
+  viewMonthVisits: 'इस महीने के रिकॉर्ड देखें',
 } as const;
 
 registerCopy(claimsText, {
@@ -32,4 +33,5 @@ registerCopy(claimsText, {
   limitation: 'This is only a draft claim calculation. Government submission and payment are not available.',
   summaryLabel: 'Monthly claim summary',
   stagesLabel: 'Claims by ANC stage',
+  viewMonthVisits: "View this month's records",
 });

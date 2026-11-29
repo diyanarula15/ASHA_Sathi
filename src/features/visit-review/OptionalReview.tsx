@@ -4,20 +4,48 @@ import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { captureCopy, evidenceLabel, findingContextLabels, findingLabel } from '../../i18n/capture';
 import { confirmationHi } from '../../i18n/confirmation';
+import { useLang } from '../../i18n/locale';
 import { hindiChoiceLabel, optionalChoices, optionalQuestion, reviewCopy } from '../../i18n/review';
+import { voiceCopy } from '../../i18n/voice';
 import type { FindingResolution, OptionalClarification, OptionalField, TargetedParseOrigin } from '../../domain/engineContracts';
+import { MicControl } from '../voice/MicControl';
+import type { VoiceCapture } from '../voice/contracts';
 import type { VisitController, VisitSessionContext, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import { OptionalFindings } from './OptionalFindings';
 import '../../styles/review.css';
 
-type OptionalReviewProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController };
+type OptionalReviewProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController; voice?: VoiceCapture };
 
 const OPTIONAL_FIELDS: readonly OptionalField[] = ['symptoms', 'medicinesGiven'];
 
+function toggleCorrectionPhrase(current: string, phrase: string, exclusivePhrases: readonly string[]): string {
+  if (exclusivePhrases.includes(phrase)) {
+    return current.trim() === phrase ? '' : phrase;
+  }
+  let cleaned = current;
+  for (const exclusive of exclusivePhrases) {
+    if (cleaned.trim() === exclusive) cleaned = '';
+  }
+  const index = cleaned.indexOf(phrase);
+  if (index >= 0) {
+    const before = cleaned.slice(0, index).replace(/[\s।.,;?!]+$/u, '');
+    const after = cleaned.slice(index + phrase.length).replace(/^[\s।.,;?!]+/u, '');
+    return [before, after].filter(Boolean).join('। ');
+  }
+  const trimmed = cleaned.trimEnd();
+  if (!trimmed) return phrase;
+  return /[.।,?!;\n]$/u.test(trimmed) ? `${trimmed} ${phrase}` : `${trimmed}। ${phrase}`;
+}
+
 /** Optional symptoms and medicines; every value, flag and clarification comes from the controller snapshot. */
-export function OptionalReview({ snapshot, controller }: OptionalReviewProps) {
+export function OptionalReview({ snapshot, controller, voice }: OptionalReviewProps) {
+  useLang();
   const { context, engine } = snapshot;
+  const baseNotes = engine?.visit.notes ?? '';
+  const noteKey = `${context?.sessionId ?? ''}:${baseNotes}`;
+  const [noteDraft, setNoteDraft] = useState(() => ({ key: noteKey, text: baseNotes }));
   if (!context || !engine) return null;
+  const draftNotes = noteDraft.key === noteKey ? noteDraft.text : baseNotes;
   const busy = snapshot.phase === 'processing';
   const interactive = snapshot.phase === 'reviewing_optional' && snapshot.editingField === null;
   const request = engine.activeParseRequest;
@@ -49,7 +77,7 @@ export function OptionalReview({ snapshot, controller }: OptionalReviewProps) {
                 <p className="small muted">{reviewCopy.missingMedicineQuestion}</p>
               )}
               {snapshot.editingField === field && (
-                <OptionalCorrection field={field} origin={origin} busy={busy} context={context} controller={controller} />
+                <OptionalCorrection field={field} origin={origin} busy={busy} context={context} controller={controller} voice={voice} />
               )}
             </FieldCard>
           );
@@ -77,13 +105,28 @@ export function OptionalReview({ snapshot, controller }: OptionalReviewProps) {
         </section>
       )}
 
-      <NotesEditor key={engine.visit.notes} notes={engine.visit.notes} context={context} controller={controller} editable={interactive} />
+      <NotesEditor
+        notes={engine.visit.notes}
+        text={draftNotes}
+        onTextChange={(value) => setNoteDraft({ key: noteKey, text: value })}
+        context={context}
+        controller={controller}
+        editable={interactive}
+      />
 
       {snapshot.error === 'OPTIONAL_UNRESOLVED' && (
         <p className="capture-error" role="alert"><Icon name="alert" />{reviewCopy.optionalUnresolved}</p>
       )}
       <div className="button-stack">
-        <PrimaryButton disabled={!interactive} onClick={() => { controller.continue(context); }}>{reviewCopy.continue}</PrimaryButton>
+        <PrimaryButton
+          disabled={!interactive}
+          onClick={() => {
+            if (draftNotes !== engine.visit.notes) controller.editNotes(draftNotes, context);
+            controller.continue(context);
+          }}
+        >
+          {reviewCopy.continue}
+        </PrimaryButton>
       </div>
     </section>
   );
@@ -136,44 +179,76 @@ function ClarificationCard({ item, context, controller, fieldVersion, unresolved
   );
 }
 
-function OptionalCorrection({ field, origin, busy, context, controller }: {
+function OptionalCorrection({ field, origin, busy, context, controller, voice }: {
   field: OptionalField;
   origin: TargetedParseOrigin | null;
   busy: boolean;
   context: VisitSessionContext;
   controller: VisitController;
+  voice?: VoiceCapture;
 }) {
   const [text, setText] = useState('');
   const inputId = `${field}-correction`;
+  const options = reviewCopy.quickOptions[field];
+  const exclusivePhrases = options.filter((option) => option.exclusive).map((option) => option.phrase);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!origin || busy) return;
     void controller.submitCorrection(text, 'typed', origin);
   };
   return (
-    <form className="typed-correction review-correction" onSubmit={submit} noValidate>
-      <label htmlFor={inputId}>{confirmationHi.correctionText}</label>
-      <input id={inputId} type="text" value={text} disabled={busy || !origin} onChange={(event) => setText(event.target.value)} />
-      <PrimaryButton type="submit" disabled={busy || !origin}>{confirmationHi.submitCorrection}</PrimaryButton>
-      <PrimaryButton variant="secondary" disabled={busy} onClick={() => { controller.cancelEdit(context); }}>
-        {reviewCopy.cancelEdit}
-      </PrimaryButton>
-    </form>
+    <>
+      {voice && origin && (
+        <MicControl
+          voice={voice}
+          context={{ kind: 'field_answer', origin }}
+          label={voiceCopy.labels.correction}
+          disabled={busy}
+          onRecovered={(recovered) => setText(recovered)}
+        />
+      )}
+      <div className="capture-quick-chips optional-quick-chips" role="group" aria-label={reviewCopy.quickOptionsLabel}>
+        {options.map((option) => {
+          const active = text.includes(option.phrase);
+          return (
+            <button
+              key={option.id}
+              type="button"
+              className="capture-chip"
+              aria-pressed={active}
+              disabled={busy || !origin}
+              onClick={() => setText((current) => toggleCorrectionPhrase(current, option.phrase, exclusivePhrases))}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+      <form className="typed-correction review-correction" onSubmit={submit} noValidate>
+        <label htmlFor={inputId}>{confirmationHi.correctionText}</label>
+        <input id={inputId} type="text" value={text} disabled={busy || !origin} onChange={(event) => setText(event.target.value)} />
+        <PrimaryButton type="submit" disabled={busy || !origin}>{confirmationHi.submitCorrection}</PrimaryButton>
+        <PrimaryButton variant="secondary" disabled={busy} onClick={() => { controller.cancelEdit(context); }}>
+          {reviewCopy.cancelEdit}
+        </PrimaryButton>
+      </form>
+    </>
   );
 }
 
-function NotesEditor({ notes, context, controller, editable }: {
+function NotesEditor({ notes, text, onTextChange, context, controller, editable }: {
   notes: string;
+  text: string;
+  onTextChange: (value: string) => void;
   context: VisitSessionContext;
   controller: VisitController;
   editable: boolean;
 }) {
-  const [text, setText] = useState(notes);
   return (
     <div className="review-notes">
       <label htmlFor="visit-notes">{reviewCopy.notesLabel}</label>
-      {/* Blur fires before any Continue/back tap, so an edited note is never silently dropped. */}
-      <textarea id="visit-notes" value={text} disabled={!editable} onChange={(event) => setText(event.target.value)}
+      {/* Blur fires before any Continue/back tap, and Continue also flushes unsaved edits directly. */}
+      <textarea id="visit-notes" value={text} disabled={!editable} onChange={(event) => onTextChange(event.target.value)}
         onBlur={() => { if (editable && text !== notes) controller.editNotes(text, context); }} />
       <PrimaryButton variant="secondary" disabled={!editable || text === notes}
         onClick={() => { controller.editNotes(text, context); }}>

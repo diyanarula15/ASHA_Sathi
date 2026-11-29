@@ -1,5 +1,6 @@
 import type { ConfirmationPrompt } from '../../domain/confirmation';
 import type { TargetedParseOrigin } from '../../domain/engineContracts';
+import type { VocabularySnapshot } from '../../domain/types';
 import type { LiveRecognizer, RecordingSnapshot, SpeechSynthesisProvider } from '../../services/speech/contracts';
 import type { SpeechCapabilities } from '../../services/speech/capabilities';
 import type { VisitController, VisitSessionContext } from '../visit-workflow/contracts';
@@ -30,6 +31,13 @@ export type VoiceCaptureState = Readonly<{
   recoveredContext?: ListeningContext | null;
 }>;
 
+export type AssistantCaptureOptions = {
+  consentGranted: boolean;
+  onFinal: (text: string) => void;
+  onUpdate?: (snapshot: RecordingSnapshot) => void;
+  hints?: readonly string[];
+};
+
 export interface VoiceCapture {
   getState(): VoiceCaptureState;
   subscribe(listener: () => void): () => void;
@@ -37,6 +45,11 @@ export interface VoiceCapture {
   start(context: ListeningContext): boolean;
   stop(): void;
   cancel(): void;
+  /** Single-owner assistant session using the same recognizer and mutual exclusion with clinical/TTS. */
+  startAssistant?(options: AssistantCaptureOptions): boolean;
+  stopAssistant?(): void;
+  cancelAssistant?(): void;
+  isBusy?(): boolean;
   /** Speak a prompt; stops any recording first so the app can never hear itself as an answer. */
   speak: SpeechSynthesisProvider['speak'];
   clearRecovered(): void;
@@ -52,4 +65,5 @@ export type VoiceCaptureDependencies = {
   /** Optional test/platform adapter. The returned stream is stopped before recognition starts. */
   requestMicrophone?: () => Promise<{ getTracks(): Array<{ stop(): void }> }>;
   createId?: () => string;
+  getVocabulary?: () => VocabularySnapshot;
 };

@@ -1,4 +1,4 @@
-import type { Field, FindingContext, Source, Visit } from './types';
+import type { Field, FindingContext, Source, Visit, VocabularySnapshot } from './types';
 
 export type RequiredField = 'bp' | 'monthsPregnant' | 'followUpDate';
 export type ClinicalField = RequiredField | 'symptoms' | 'medicinesGiven';
@@ -64,6 +64,7 @@ export type ParseContext = {
   source: Source;
   /** Required for any result that will be applied; the parser only echoes it. */
   origin?: ParseOrigin | TargetedParseOrigin;
+  vocabulary?: VocabularySnapshot;
 };
 
 /** Clinical candidates only: parser output cannot assign identity or workflow state. */
@@ -105,4 +106,5 @@ export const REQUIRED_FIELD_ORDER: readonly RequiredField[] = [
 
 export const SYMPTOMS = ['swelling', 'fever', 'headache', 'bleeding', 'blurred_vision'] as const;
 export type SymptomCode = typeof SYMPTOMS[number];
-export type MedicineCode = 'IFA' | 'TT';
+export const MEDICINE_CODES = ['IFA', 'TT'] as const;
+export type MedicineCode = typeof MEDICINE_CODES[number];

@@ -19,6 +19,9 @@ test-results
 !.env.example
 .npm
 .cache
+**/__pycache__
+**/*.pyc
+.venv
 *.log
 *.tsbuildinfo
 .DS_Store

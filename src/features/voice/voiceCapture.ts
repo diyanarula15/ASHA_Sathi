@@ -1,11 +1,13 @@
 import { interpretConfirmationResponse, type ConfirmationPrompt } from '../../domain/confirmation';
 import { normalizeText } from '../../domain/language/normalize';
+import type { VocabularySnapshot } from '../../domain/types';
+import { MAX_RECOGNITION_HINTS, selectRecognitionHints } from '../../domain/vocabulary';
 import type { RecordingSnapshot, SpeechSynthesisProvider } from '../../services/speech/contracts';
 import type { RecognitionErrorCode } from '../../services/speech/contracts';
 import { recordSpeechDiagnostic as diagnostic } from '../../services/speech/diagnostics';
 import type { VisitSessionContext, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import type {
-  ListeningContext, VoiceAvailability, VoiceCapture, VoiceCaptureDependencies, VoiceCaptureState,
+  AssistantCaptureOptions, ListeningContext, VoiceAvailability, VoiceCapture, VoiceCaptureDependencies, VoiceCaptureState,
 } from './contracts';
 
 /** One logical recording. It stays exposed after it settles, so the UI can explain the failure. */
@@ -15,6 +17,8 @@ type Current = {
   visit: VisitSessionContext;
   settled: boolean;
   permissionPending?: boolean;
+  hints: readonly string[];
+  vocabulary?: VocabularySnapshot;
 };
 
 type StickyAvailability = 'permission-denied' | 'microphone-unavailable';
@@ -23,6 +27,7 @@ const ENDED_STATUSES: ReadonlySet<RecordingSnapshot['status']> = new Set(['compl
 const VISIT_SUMMARY_PHASES = ['ready', 'extracted', 'error'];
 /** Explicit negatives; compared after the same normalization the domain applies to responses. */
 const NEGATIVE_WORDS = new Set(['nahin', 'nahi', 'नहीं', 'नही', 'no'].map((word) => normalizeText(word)));
+const HONORIFIC_WORDS = new Set(['ji', 'जी'].map((word) => normalizeText(word)));
 
 function sameVisit(a: VisitSessionContext | null | undefined, b: VisitSessionContext | null | undefined): boolean {
   return !!a && !!b && a.draftId === b.draftId && a.beneficiaryId === b.beneficiaryId && a.sessionId === b.sessionId;
@@ -32,11 +37,69 @@ function wordsOf(text: string): string[] {
   return text.replace(/[.,!?।॥;:"'()]/g, ' ').split(/\s+/).filter(Boolean);
 }
 
-/** Remaining words after an explicit negative first word, or null when there are none. */
+/** Remaining words after an explicit negative prefix (including "जी नहीं ..."), or null when there are none. */
 function spokenCorrectionRemainder(text: string): string | null {
-  const [first, ...rest] = wordsOf(text);
-  if (!first || rest.length === 0 || !NEGATIVE_WORDS.has(normalizeText(first))) return null;
-  return rest.join(' ');
+  const words = wordsOf(text);
+  const [first, second, ...rest] = words;
+  if (!first) return null;
+  const normFirst = normalizeText(first);
+  if (NEGATIVE_WORDS.has(normFirst)) {
+    const tail = words.slice(1);
+    return tail.length > 0 ? tail.join(' ') : null;
+  }
+  if (HONORIFIC_WORDS.has(normFirst) && second && NEGATIVE_WORDS.has(normalizeText(second)) && rest.length > 0) {
+    return rest.join(' ');
+  }
+  return null;
+}
+
+function speechContextOf(listening: ListeningContext): string {
+  switch (listening.kind) {
+    case 'visit_summary': return 'visit_summary';
+    case 'confirmation': return 'confirmation';
+    case 'field_answer': return listening.origin.field;
+  }
+}
+
+function cloneVocabularySnapshot(snapshot: VocabularySnapshot | undefined): VocabularySnapshot | undefined {
+  if (!snapshot) return undefined;
+  return Object.freeze({
+    version: snapshot.version,
+    scopeId: snapshot.scopeId,
+    entries: Object.freeze(snapshot.entries.map((entry) => Object.freeze({
+      ...entry,
+      target: Object.freeze({ ...entry.target }),
+    }))),
+  });
+}
+
+function computeAssistantHints(
+  vocabulary: VocabularySnapshot | undefined,
+  explicitHints: readonly string[] | undefined,
+): readonly string[] {
+  const beneficiaryAliases = new Set(
+    (vocabulary?.entries ?? [])
+      .filter((entry) => entry.target.kind === 'beneficiary')
+      .flatMap((entry) => [normalizeText(entry.alias), entry.normalizedAlias].filter(Boolean)),
+  );
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  const pushHint = (raw: string) => {
+    const trimmed = raw.trim().replace(/\s+/g, ' ');
+    const norm = normalizeText(trimmed);
+    if (!trimmed || !norm || beneficiaryAliases.has(norm) || seen.has(norm)) return;
+    seen.add(norm);
+    hints.push(trimmed);
+  };
+  for (const hint of selectRecognitionHints(vocabulary, 'assistant')) {
+    pushHint(hint);
+    if (hints.length >= MAX_RECOGNITION_HINTS) return Object.freeze(hints);
+  }
+  for (const hint of explicitHints ?? []) {
+    pushHint(hint);
+    if (hints.length >= MAX_RECOGNITION_HINTS) break;
+  }
+  return Object.freeze(hints);
 }
 
 /** Failure counts are scoped to one visit draft, so a failure never carries over to another patient. */
@@ -58,7 +121,7 @@ function isStillCurrent(context: ListeningContext, snapshot: VisitWorkflowSnapsh
     return snapshot.phase === 'confirming' && engine.activePrompt?.promptId === context.prompt.promptId;
   }
   const active = engine.activeParseRequest;
-  return (snapshot.phase === 'asking_missing' || snapshot.phase === 'correcting')
+  return (snapshot.phase === 'asking_missing' || snapshot.phase === 'correcting' || snapshot.phase === 'reviewing_optional')
     && active?.kind === 'targeted'
     && active.origin.requestId === context.origin.requestId
     && active.origin.fieldVersion === context.origin.fieldVersion;
@@ -103,6 +166,13 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
   let permissionTimer: ReturnType<typeof setTimeout> | null = null;
   let removePendingListeners: (() => void) | null = null;
   const stoppedStreams = new WeakSet<object>();
+  let assistant: {
+    id: number;
+    settled: boolean;
+    permissionPending?: boolean;
+    options: AssistantCaptureOptions;
+    hints: readonly string[];
+  } | null = null;
 
   function notify() {
     for (const listener of [...listeners]) listener();
@@ -195,13 +265,28 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
         if (current === done) invalidatePermission();
         return;
       }
-      stopStream(stream);
       diagnostic('permission-state', { status: 'granted' });
       clearPendingListeners();
       done.permissionPending = false;
-      const started = recognizer.start({ recordingId: createId(), isOnline }, onUpdate(id));
+      let started: boolean;
+      const speechContext = speechContextOf(done.listening);
+      const recOptions = {
+        recordingId: createId(),
+        isOnline,
+        context: speechContext,
+        ...(done.hints.length > 0 ? { hints: done.hints } : {}),
+      };
+      if (stream && recognizer.startWithStream) {
+        started = recognizer.startWithStream(recOptions, onUpdate(id), stream);
+      } else {
+        stopStream(stream);
+        started = recognizer.start(recOptions, onUpdate(id));
+      }
       if (!started) {
-        if (current?.id === id && !current.settled) current = null;
+        if (current?.id === id && !current.settled) {
+          current = null;
+          recording = null;
+        }
         notify();
         return;
       }
@@ -231,8 +316,12 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
   }
 
   function countFailure(done: Current) {
-    if (done.listening.kind === 'field_answer') controller.failVoiceCorrection(done.listening.origin);
-    else failures += 1;
+    if (done.listening.kind === 'field_answer') {
+      const ok = controller.failVoiceCorrection(done.listening.origin);
+      if (!ok && (done.listening.origin.field === 'symptoms' || done.listening.origin.field === 'medicinesGiven')) {
+        failures += 1;
+      }
+    } else failures += 1;
   }
 
   /** True only when the controller accepted the submission synchronously (it publishes 'processing' first). */
@@ -244,11 +333,32 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
   function routeFinal(done: Current, text: string) {
     const { listening } = done;
     if (listening.kind === 'visit_summary') {
-      if (accepted(() => controller.submitTranscript(text, 'browser', done.visit))) failures = 0;
+      const latest = controller.getSnapshot();
+      const existing = latest.transcriptInput.trim();
+      const shouldAppend = latest.phase === 'ready'
+        && latest.submittedTranscript.trim().length > 0
+        && existing.length > 0
+        && latest.appendTranscript !== false
+        && !text.includes(existing);
+      const summaryText = shouldAppend ? `${existing} ${text}` : text;
+      const promise = controller.submitTranscript(summaryText, 'browser', done.visit, done.vocabulary);
+      if (controller.getSnapshot().phase === 'processing') {
+        void promise.then(() => {
+          const after = controller.getSnapshot();
+          if (!sameVisit(done.visit, after.context)) return;
+          if (after.phase === 'error' && after.error === 'NO_INFORMATION') {
+            failures += 1;
+            notify();
+          } else if (after.phase === 'extracted') {
+            failures = 0;
+            notify();
+          }
+        });
+      }
       return;
     }
     if (listening.kind === 'field_answer') {
-      if (accepted(() => controller.submitCorrection(text, 'browser', listening.origin))) failures = 0;
+      if (accepted(() => controller.submitCorrection(text, 'browser', listening.origin, done.vocabulary))) failures = 0;
       return;
     }
     // Confirmation: the domain rejects a stale prompt, so a late answer can never confirm a changed value.
@@ -263,7 +373,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       const active = controller.getSnapshot().engine?.activeParseRequest;
       if (active?.kind === 'targeted' && active.origin.field === prompt.field) {
         const origin = active.origin;
-        if (accepted(() => controller.submitCorrection(remainder, 'browser', origin))) {
+        if (accepted(() => controller.submitCorrection(remainder, 'browser', origin, done.vocabulary))) {
           failures = 0;
           return;
         }
@@ -341,12 +451,106 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     notify();
   }
 
+  function cancelAssistant() {
+    const activeAssistant = assistant;
+    if (!activeAssistant || activeAssistant.settled) {
+      assistant = null;
+      return;
+    }
+    activeAssistant.settled = true;
+    assistant = null;
+    if (activeAssistant.permissionPending) {
+      permissionSequence += 1;
+      clearPendingListeners();
+    }
+    recognizer.cancel();
+    activeAssistant.options.onUpdate?.({
+      recordingId: `assistant-${activeAssistant.id}`,
+      status: 'cancelled',
+      finalText: '',
+      interimText: '',
+      soundDetected: null,
+      elapsedMs: 0,
+      runCount: 0,
+      endReason: 'cancelled',
+      error: null,
+    });
+  }
+
+  function startAssistant(options: AssistantCaptureOptions): boolean {
+    if (!options.consentGranted || !capabilities().recognitionSupported || !isOnline() || sticky !== null) return false;
+    if (recognizer.isActive() || (current !== null && !current.settled) || (assistant !== null && !assistant.settled)) return false;
+
+    synthesis.cancel();
+    sessionSequence += 1;
+    const id = sessionSequence;
+    const capturedVocabulary = cloneVocabularySnapshot(deps.getVocabulary?.());
+    const hints = computeAssistantHints(capturedVocabulary, options.hints);
+    const session: NonNullable<typeof assistant> = { id, settled: false, permissionPending: false, options, hints };
+    assistant = session;
+
+    const handleSnapshot = (snapshot: RecordingSnapshot) => {
+      if (assistant !== session || session.settled) return;
+      options.onUpdate?.(snapshot);
+      if (!ENDED_STATUSES.has(snapshot.status)) return;
+      session.settled = true;
+      if (assistant === session) assistant = null;
+      if (snapshot.error?.code === 'not-allowed') { sticky = 'permission-denied'; notify(); }
+      if (snapshot.error?.code === 'audio-capture') { sticky = 'microphone-unavailable'; notify(); }
+      if (snapshot.status === 'completed' && snapshot.finalText.trim()) {
+        options.onFinal(snapshot.finalText.trim());
+      }
+    };
+
+    const recOptions = {
+      recordingId: createId(),
+      isOnline,
+      context: 'visit_summary',
+      ...(hints.length > 0 ? { hints } : {}),
+    };
+    const hasPermissionApi = deps.requestMicrophone !== undefined
+      || (typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
+    if (!hasPermissionApi) {
+      const started = recognizer.start(recOptions, handleSnapshot);
+      if (!started && assistant === session) assistant = null;
+      return started;
+    }
+
+    session.permissionPending = true;
+    options.onUpdate?.({
+      recordingId: `assistant-${id}`, status: 'connecting', finalText: '', interimText: '',
+      soundDetected: null, elapsedMs: 0, runCount: 0, endReason: null, error: null,
+    });
+    const attempt = ++permissionSequence;
+    let pendingRequest: Promise<Awaited<ReturnType<typeof requestMicrophone>>>;
+    try { pendingRequest = requestMicrophone(); } catch (error) { pendingRequest = Promise.reject(error); }
+    void pendingRequest.then((stream) => {
+      if (assistant !== session || session.settled || attempt !== permissionSequence || !options.consentGranted || !isOnline()) {
+        stopStream(stream);
+        return;
+      }
+      session.permissionPending = false;
+      const started = stream && recognizer.startWithStream
+        ? recognizer.startWithStream(recOptions, handleSnapshot, stream)
+        : (stopStream(stream), recognizer.start(recOptions, handleSnapshot));
+      if (!started && assistant === session) assistant = null;
+    }, (error) => {
+      if (assistant !== session || session.settled || attempt !== permissionSequence) return;
+      session.permissionPending = false;
+      const failed = permissionFailure(error);
+      handleSnapshot(failed);
+    });
+    return true;
+  }
+
   function cancel() {
     synthesis.cancel();
+    cancelAssistant();
     cancelRecording();
   }
 
   function speak(options: Parameters<SpeechSynthesisProvider['speak']>[0]) {
+    if (assistant && !assistant.settled) cancelAssistant();
     if (current && !current.settled) cancelRecording();
     return synthesis.speak(options);
   }
@@ -357,6 +561,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
 
   function start(context: ListeningContext): boolean {
     if (availability() !== 'available') return false;
+    if (assistant && !assistant.settled) cancelAssistant();
     const snapshot = controller.getSnapshot();
     const visit = snapshot.context;
     if (!visit || recognizer.isActive() || (current !== null && !current.settled) || !isStillCurrent(context, snapshot)) return false;
@@ -369,17 +574,27 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     }
     recoveredText = null;
     recoveredVisit = null;
+    recoveredContext = null;
     recording = null;
     sessionSequence += 1;
     const id = sessionSequence;
-    current = { id, listening: context, visit, settled: false };
+    const capturedVocabulary = cloneVocabularySnapshot(deps.getVocabulary?.());
+    const speechContext = speechContextOf(context);
+    const hints = Object.freeze(selectRecognitionHints(capturedVocabulary, speechContext));
+    current = { id, listening: context, visit, settled: false, hints, vocabulary: capturedVocabulary };
     const hasPermissionApi = deps.requestMicrophone !== undefined
       || (typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia);
     if (!hasPermissionApi) {
       notify();
-      const started = recognizer.start({ recordingId: createId(), isOnline }, onUpdate(id));
+      const started = recognizer.start(
+        { recordingId: createId(), isOnline, context: speechContext, ...(hints.length > 0 ? { hints } : {}) },
+        onUpdate(id),
+      );
       if (!started) {
-        if (current?.id === id && !current.settled) current = null;
+        if (current?.id === id && !current.settled) {
+          current = null;
+          recording = null;
+        }
         notify();
         return false;
       }
@@ -437,13 +652,21 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       else recognizer.stop();
     },
     cancel,
+    startAssistant,
+    stopAssistant() {
+      if (assistant?.permissionPending) cancelAssistant();
+      else if (assistant && !assistant.settled) recognizer.stop();
+    },
+    cancelAssistant,
+    isBusy: () => recognizer.isActive() || (current !== null && !current.settled) || (assistant !== null && !assistant.settled),
     speak,
     clearRecovered() {
       // Clears the offered text and the settled recording's context; an active recording is untouched.
       const settledContext = current?.settled === true;
-      if (recoveredText === null && !settledContext) return;
+      if (recoveredText === null && recoveredContext === null && !settledContext) return;
       recoveredText = null;
       recoveredVisit = null;
+      recoveredContext = null;
       if (settledContext) current = null;
       notify();
     },

@@ -1,11 +1,24 @@
+import { useSyncExternalStore } from 'react';
+import type { Beneficiary, VocabularySnapshot } from '../domain/types';
+import { selectActiveVocabulary, vocabularyScopeFor } from '../domain/vocabulary';
+import type { LocalVisitRepository } from '../services/persistence/contracts';
 import type { SpeechCapabilities } from '../services/speech/capabilities';
+import { getLocalSpeechStatus, localCaptureSupported, refreshLocalSpeech, subscribeLocalSpeech } from '../services/speech/localStatus';
 import { EmptyState } from '../components/EmptyState';
+import { Loader } from '../components/Loader';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { StatusLabel } from '../components/StatusLabel';
+import { VocabularyManager } from '../features/vocabulary/VocabularyManager';
+import type { VoiceCapture } from '../features/voice/contracts';
 import { en, hi } from '../i18n';
+import { useLang } from '../i18n/locale';
 import { persistenceCopy } from '../i18n/persistence';
+import { useProfile } from './profile';
 
 export type ConsentStatus = 'unknown' | 'granted' | 'declined';
+
+const subscribeNoop = () => () => {};
+const noSnapshot = () => null;
 
 type SettingsProps = {
   simulatedOffline: boolean;
@@ -17,11 +30,31 @@ type SettingsProps = {
   onRevoke: () => void;
   onAnm: () => void;
   onReset: () => void;
+  vocabulary?: VocabularySnapshot;
+  beneficiaries?: readonly Beneficiary[];
+  repository?: LocalVisitRepository;
+  voice?: VoiceCapture;
+  onGrantConsent?: () => void;
 };
 
 export function Settings({
   simulatedOffline, pendingSync, settingsWriteFailed, onToggleOffline, capabilities, consent, onRevoke, onAnm, onReset,
+  vocabulary, beneficiaries, repository, voice, onGrantConsent,
 }: SettingsProps) {
+  useLang();
+  const profile = useProfile();
+  const localSpeech = useSyncExternalStore(subscribeLocalSpeech, getLocalSpeechStatus, getLocalSpeechStatus);
+  const persisted = useSyncExternalStore(
+    repository?.subscribe ?? subscribeNoop,
+    repository?.getSnapshot ?? noSnapshot,
+    repository?.getSnapshot ?? noSnapshot,
+  );
+  const scopeId = vocabulary?.scopeId ?? vocabularyScopeFor(profile);
+  const activeVocabulary = vocabulary ?? (repository
+    ? selectActiveVocabulary(persisted, scopeId)
+    : { version: 0, scopeId, entries: [] });
+  const activeBeneficiaries = beneficiaries ?? persisted?.beneficiaries ?? [];
+
   return (
     <>
       <h1 tabIndex={-1}>{hi.settings}</h1>
@@ -54,13 +87,40 @@ export function Settings({
       <section className="settings-section">
         <h2>{hi.speechHeading}</h2>
         <p data-testid="speech-capability">
-          {capabilities.recognitionSupported ? hi.speechSupported : hi.speechUnsupported}
+          {capabilities.recognition === 'local'
+            ? hi.speechLocalSupported
+            : capabilities.recognitionSupported ? hi.speechSupported : hi.speechUnsupported}
         </p>
-        <p className="small muted">{hi.speechHelp}</p>
+        <p className="small muted">
+          {capabilities.recognition === 'local' ? hi.speechLocalHelp : hi.speechHelp}
+        </p>
+        {localSpeech.state === 'ready' && localSpeech.model && (
+          <p className="small muted" data-testid="speech-local-model">{hi.speechActiveModel(localSpeech.model)}</p>
+        )}
+        {localSpeech.state === 'loading' && (
+          <p className="small muted"><Loader label={hi.speechLoading} variant="wireframe" /></p>
+        )}
         <p className="small">
           {capabilities.hindiVoiceAvailable ? hi.hindiVoiceAvailable : hi.hindiVoiceUnavailable}
         </p>
-        <StatusLabel>{hi.activeInput}</StatusLabel>
+        <StatusLabel>{capabilities.recognitionSupported ? hi.activeInputWithVoice : hi.activeInput}</StatusLabel>
+        {localCaptureSupported() && (
+          <PrimaryButton variant="secondary" onClick={() => refreshLocalSpeech()}>
+            {hi.speechRecheck}
+          </PrimaryButton>
+        )}
+      </section>
+
+      <section className="settings-section">
+        <VocabularyManager
+          beneficiaries={activeBeneficiaries}
+          vocabulary={activeVocabulary}
+          repository={repository}
+          voice={voice}
+          voiceConsent={consent}
+          capabilities={capabilities}
+          onGrantConsent={onGrantConsent}
+        />
       </section>
 
       <section className="settings-section">

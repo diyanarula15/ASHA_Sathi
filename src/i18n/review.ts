@@ -16,6 +16,22 @@ export const reviewCopy = {
   notesLabel: 'अतिरिक्त जानकारी',
   notesUpdate: 'अतिरिक्त जानकारी अपडेट करें',
   cancelEdit: 'रद्द करें',
+  quickOptionsLabel: 'जल्दी चुनें',
+  quickOptions: {
+    symptoms: [
+      { id: 'swelling', label: 'पैरों में सूजन', phrase: 'पैरों में सूजन है' },
+      { id: 'headache', label: 'सिर दर्द', phrase: 'सिर दर्द है' },
+      { id: 'fever', label: 'बुखार', phrase: 'बुखार है' },
+      { id: 'bleeding', label: 'खून आना', phrase: 'खून आ रहा है' },
+      { id: 'blurred_vision', label: 'धुंधला दिखना', phrase: 'धुंधला दिखता है' },
+      { id: 'none', label: 'कोई लक्षण नहीं', phrase: 'कोई लक्षण नहीं', exclusive: true },
+    ],
+    medicinesGiven: [
+      { id: 'ifa', label: 'IFA दे दिया', phrase: 'IFA दे दिया है' },
+      { id: 'tt', label: 'TT लगा दिया', phrase: 'TT लगा दिया है' },
+      { id: 'none', label: 'कोई दवा नहीं दी', phrase: 'कोई दवा नहीं दी', exclusive: true },
+    ],
+  } as Readonly<Record<OptionalField, ReadonlyArray<{ id: string; label: string; phrase: string; exclusive?: boolean }>>>,
   continue: 'आगे बढ़ें — अंतिम जाँच',
   optionalUnresolved: 'अस्पष्ट जानकारी साफ़ करें या ‘पता नहीं’ चुनें।',
 
@@ -60,6 +76,22 @@ registerCopy(reviewCopy, {
   notesLabel: 'Additional details',
   notesUpdate: 'Update additional details',
   cancelEdit: 'Cancel',
+  quickOptionsLabel: 'Quick select',
+  quickOptions: {
+    symptoms: [
+      { id: 'swelling', label: 'Foot swelling', phrase: 'Swelling in feet' },
+      { id: 'headache', label: 'Headache', phrase: 'Headache' },
+      { id: 'fever', label: 'Fever', phrase: 'Fever' },
+      { id: 'bleeding', label: 'Bleeding', phrase: 'Bleeding' },
+      { id: 'blurred_vision', label: 'Blurred vision', phrase: 'Blurred vision' },
+      { id: 'none', label: 'No symptoms', phrase: 'No symptoms', exclusive: true },
+    ],
+    medicinesGiven: [
+      { id: 'ifa', label: 'IFA given', phrase: 'IFA given' },
+      { id: 'tt', label: 'TT given', phrase: 'TT given' },
+      { id: 'none', label: 'No medicines given', phrase: 'No medicines given', exclusive: true },
+    ],
+  },
   continue: 'Continue — final check',
   optionalUnresolved: 'Clear unclear items or choose “Not sure”.',
   finalStep: 'Step 3 / 3 · Final check',
