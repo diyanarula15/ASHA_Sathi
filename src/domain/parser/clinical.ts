@@ -2,6 +2,7 @@ import type { ParseContext } from '../engineContracts';
 import { BP_ANCHORS, FOLLOW_UP_ANCHORS, MEDICINE_ALIASES, MONTH_UNITS, SYMPTOM_ALIASES } from '../language/aliases';
 import { parseBPNumber, parseNumber, parseOrdinal, type NumberParseResult } from '../language/numbers';
 import { validateBP, validateMonths } from '../validation';
+import { compileClinicalAliases } from '../vocabulary';
 import { candidate, clauseBounds, evidenceSpan, indices, isNumberToken, missing, numberPrefix, numberSuffix, phraseMatches, sentenceBreaks, tokenText, type ParsedField, type Token, type TokenMatch } from './common';
 
 type BP = { systolic: number; diastolic: number };
@@ -43,7 +44,11 @@ const bpUncertainTwoWords: readonly (readonly [string, string])[] = [
 ];
 
 const pregnancyNonGestationAfter = new Set(['baad', 'बाद', 'later', 'pehle', 'पहले', 'ago', 'se', 'से', 'tak', 'तक', 'mein', 'me', 'में']);
-const pregnancyNonGestationBefore = new Set(['after', 'in', 'har', 'हर', 'every', 'agle', 'agale', 'अगले', 'next', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous', 'is', 'इस']);
+const pregnancyNonGestationBefore = new Set([
+  'after', 'आफ्टर', 'in', 'har', 'हर', 'every', 'एवरी',
+  'agle', 'agale', 'अगले', 'next', 'नेक्स्ट',
+  'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'लास्ट', 'previous', 'प्रीवियस', 'is', 'इस',
+]);
 const pregnancyFractionModifiers = new Set(['साढ़े', 'साढे', 'sadhe', 'सवा', 'sawa', 'पौने', 'paune', 'ढाई', 'अढ़ाई', 'dhai', 'डेढ़', 'dedh', 'आधा', 'half']);
 const pregnancyUncertainWords = new Set([
   'nahi', 'nahin', 'नहीं', 'नही', 'not', 'no', 'shayad', 'शायद', 'maybe', 'kya', 'क्या', '?',
@@ -61,11 +66,19 @@ const THIRD_PARTY_PEOPLE = new Set([
 const THIRD_PARTY_LINKERS = new Set(['का', 'की', 'के', 'को', 'ने', 'ka', 'ki', 'ke', 'ko', 'ne', "'", 's']);
 // Distinct downstream/upstream clinical clauses isolate unpunctuated Whisper negations like "कोई लक्षण नहीं".
 const OPTIONAL_NEG_BOUNDARY_WORDS = [
-  'लक्षण', 'दिक्कत', 'सूजन', 'बुखार', 'सिरदर्द', 'खून', 'धुंधला',
+  'लक्षण', 'दिक्कत', 'सूजन', 'बुखार', 'बुखोर', 'बुकहोर', 'सिरदर्द', 'खून', 'धुंधला',
+  'सिम्पटम्स', 'सिंप्टम्स', 'सिम्टम्स', 'सिम्टन्स', 'स्वेलिंग', 'स्वैलिंग', 'फीवर', 'फिवर', 'हेडेक', 'इंजेक्शन',
   'दवा', 'दवाई', 'दवाइयां', 'दवाइयाँ', 'गोली', 'गोलियां', 'गोलियाँ', 'टैबलेट', 'टीका',
-  'आईएफए', 'टीटी', 'आयरन', 'फोलिक', 'टिटनेस',
+  'आईएफए', 'टीटी', 'आयरन', 'फोलिक', 'टिटनेस', 'तिटनेस', 'तितनेस',
   'symptoms', 'symptom', 'swelling', 'fever', 'headache', 'bleeding', 'medicine', 'medicines', 'ifa', 'tt',
   'lakshan', 'dikkat', 'soojan', 'sujan', 'bukhaar', 'bukhar', 'dawa', 'dawai', 'goli', 'teeka',
+];
+const BP_OTHER_ABSENCE_ANCHORS = [
+  'कोई लक्षण', 'कोई दिक्कत', 'कोई दवा', 'कोई दवाई',
+  'no symptoms', 'no symptom', 'no medicine', 'no medicines',
+  'नो सिम्पटम्स', 'नो सिंप्टम्स', 'नो सिम्टम्स', 'नो सिम्टन्स',
+  'नॉ सिम्पटम्स', 'नॉ सिम्टम्स', 'नौ सिम्टम्स', 'नौ सिम्टन्स',
+  'नो मेडिसिन', 'नो मेडिसिन्स', 'बुखोर', 'बुकहोर',
 ];
 
 function localFieldClause(tokens: readonly Token[], start: number, end: number): { start: number; end: number } {
@@ -178,7 +191,8 @@ function readPair(tokens: readonly Token[], from: number, limit: number, evidenc
     return { value: null, range: { start: evidenceStart, end: right.end + 2 }, consumed: [], ambiguous: false };
   }
   const trailingWord = tokens[right.end + 1]?.text ?? '';
-  const trailingNumberAmbiguous = isNumberToken(tokens[right.end])
+  const trailingNumberAmbiguous = right.end < limit
+    && isNumberToken(tokens[right.end])
     && !bpTrailingUnits.has(trailingWord)
     && !calendarMonthWords.has(trailingWord)
     && trailingWord !== '/'
@@ -195,10 +209,14 @@ export function parseBP(transcript: string, tokens: readonly Token[], context: P
   const anchors = phraseMatches(tokens, BP_ANCHORS);
   const starts = anchors.length ? anchors : targeted && tokens.length ? [{ start: 0, end: 0 }] : [];
   if (!starts.length) return missing();
+  const customAliases = compileClinicalAliases(context.vocabulary);
   const otherAnchors = phraseMatches(tokens, [
     ...Object.values(MEDICINE_ALIASES).flat(),
     ...Object.values(SYMPTOM_ALIASES).flat(),
+    ...Object.values(customAliases.medicines).flat(),
+    ...Object.values(customAliases.symptoms).flat(),
     ...FOLLOW_UP_ANCHORS,
+    ...BP_OTHER_ABSENCE_ANCHORS,
   ]);
   const pairs: Pair[] = [];
   for (let anchorIdx = 0; anchorIdx < starts.length; anchorIdx += 1) {

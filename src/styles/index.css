@@ -160,10 +160,52 @@ h2 { font-size: var(--fs-title); font-weight: 600; line-height: 1.35; letter-spa
 .pref-toggle:hover { background: var(--color-raised); }
 .pref-toggle:active { transform: scale(.9); }
 .pref-toggle-glyph { font-size: 17px; font-weight: 650; line-height: 1; }
-.header-actions > .language-toggle { border: 1px solid var(--color-border); background: var(--color-surface); flex-shrink: 0; }
-.information-disclosure { margin-top: 10px; }
-.information-disclosure > summary { cursor: pointer; color: var(--color-ink); font-weight: 650; padding: 10px 0; min-height: 44px; }
-.information-disclosure > summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.header-actions > .language-toggle {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  flex-shrink: 0;
+}
+.header-actions > .language-toggle .pref-toggle-glyph { font-size: 15px; }
+.information-disclosure {
+  margin-top: 8px;
+  min-width: 0;
+}
+.information-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--color-ink);
+  font-size: 14.5px;
+  font-weight: 550;
+  line-height: 1.4;
+  padding: 9px 2px;
+  min-height: 44px;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.information-disclosure > summary::-webkit-details-marker { display: none; }
+.information-disclosure > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  margin-right: 4px;
+  border-right: 1.75px solid var(--color-muted);
+  border-bottom: 1.75px solid var(--color-muted);
+  transform: rotate(-45deg);
+  transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.information-disclosure[open] > summary::after {
+  border-color: var(--color-accent);
+  transform: rotate(45deg);
+}
+.information-disclosure > summary:hover { color: var(--color-accent); }
+.information-disclosure > summary:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 3px; border-radius: 8px; }
 .main-content { padding: 10px 16px 28px; }
 .main-content > * { min-width: 0; }
 
@@ -220,6 +262,60 @@ h2 { font-size: var(--fs-title); font-weight: 600; line-height: 1.35; letter-spa
 }
 .due-seg-btn[aria-pressed="true"] { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-canvas); font-weight: 600; }
 .due-seg-btn:active { transform: scale(.97); }
+.due-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+}
+.due-search-icon {
+  position: absolute;
+  left: 13px;
+  display: grid;
+  place-items: center;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.due-search-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 44px 8px 40px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 15px;
+  line-height: 1.35;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.due-search-input::placeholder { color: var(--color-muted); }
+.due-search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.due-search-input:focus-visible {
+  outline: 0;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+.due-search-clear {
+  position: absolute;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted);
+  display: grid;
+  place-items: center;
+  transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
+}
+.due-search-clear:hover { color: var(--color-ink); background: var(--color-raised); }
+.due-empty-box {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 14px 2px;
+  border-top: 1px solid var(--color-border);
+}
 .beneficiary-list { display: grid; border-top: 1px solid var(--color-border); }
 .beneficiary-card { width: 100%; min-height: 76px; display: flex; align-items: center; gap: 14px; padding: 14px 4px; border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; background: transparent; color: var(--color-ink); text-align: left; transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .beneficiary-card:hover { background: color-mix(in srgb, var(--color-raised) 40%, transparent); }
@@ -406,3 +502,93 @@ textarea::placeholder { color: var(--color-muted); }
 .profile-text { flex: 1; min-width: 0; display: grid; }
 .profile-text strong { font-size: var(--fs-lg); }
 .button.profile-signout { width: auto; min-height: 56px; padding: 8px 16px; border-radius: 999px; font-size: var(--fs-sm); }
+
+/* ---------- Wireframe launch & post-login portal overlay ---------- */
+.wire-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: max(18vh, 110px);
+  background: var(--color-canvas);
+  cursor: pointer;
+  will-change: opacity;
+}
+.wire-splash-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.wire-splash-brand {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  padding-inline: 24px;
+  opacity: 0;
+  will-change: opacity, transform;
+}
+.wire-splash-title {
+  margin: 0;
+  font-size: 36px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+}
+:root[lang="en"] .wire-splash-title { font-family: var(--font-display); font-weight: 500; }
+.wire-splash-tagline {
+  margin: 0;
+  font-size: 15px;
+  color: var(--color-muted);
+}
+.wire-splash-bar {
+  width: 120px;
+  height: 2.5px;
+  margin-top: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink) 12%, transparent);
+}
+.wire-splash-bar > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--color-accent);
+  transform-origin: left center;
+  animation: splash-bar-sweep 820ms var(--ease-out) 120ms both;
+}
+.wire-splash--welcome .wire-splash-bar > span {
+  animation: splash-bar-sweep 620ms var(--ease-out) 80ms both;
+}
+@keyframes splash-bar-sweep {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* Smooth underside fade + gentle lift as the wireframe splash dissolves away */
+.wire-reveal-target {
+  opacity: 0;
+  transform: translateY(10px) scale(0.985);
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1), transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+.wire-reveal-target.is-revealed {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wire-reveal-target {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}

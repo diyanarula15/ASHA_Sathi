@@ -40,11 +40,13 @@ export function OptionalFindings({ field, value }: OptionalFindingsProps) {
           data-finding-concept={finding.concept}
           data-finding-status={finding.status}
         >
-          <strong>{findingLabel(finding.concept)}</strong>
-          <p className="capture-finding-status">
-            <span aria-hidden="true">{finding.status === 'present' ? '✓' : finding.status === 'absent' ? '−' : '?'}</span>
-            <span>{statusText(field, finding)}</span>
-          </p>
+          <div className="capture-finding-line">
+            <strong className="capture-finding-name">{findingLabel(finding.concept)}</strong>
+            <p className="capture-finding-status">
+              <span aria-hidden="true">{finding.status === 'present' ? '✓' : finding.status === 'absent' ? '−' : '?'}</span>
+              <span>{statusText(field, finding)}</span>
+            </p>
+          </div>
           {findingContextLabels[finding.context] && <p className="small muted">{findingContextLabels[finding.context]}</p>}
           {finding.evidence.length > 0 && (
             <details className="capture-evidence">

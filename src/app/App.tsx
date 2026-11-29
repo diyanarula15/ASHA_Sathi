@@ -51,7 +51,7 @@ import '../styles/workflow.css';
 
 type Page = Tab | 'settings' | 'anm' | 'visit';
 type PendingSwitchAction =
-  | { kind: 'beneficiary'; id: string }
+  | { kind: 'beneficiary'; id: string; autoArmMic?: boolean }
   | { kind: 'correction'; visit: Visit; request: CorrectionRequest }
   | { kind: 'follow_up'; beneficiary: Beneficiary; task: FollowUpDraftLink };
 type Props = {
@@ -122,6 +122,11 @@ export default function App({
   const claimMonth = selectedClaimMonth ?? currentMonth;
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantConsent, setAssistantConsent] = useState(false);
+  const [pendingAutoArm, setPendingAutoArm] = useState<{ beneficiaryId: string; token: number } | null>(null);
+  const autoArmSeqRef = useRef(0);
+  const consumeAutoArm = useCallback((token: number) => {
+    setPendingAutoArm((cur) => (cur?.token === token ? null : cur));
+  }, []);
   const [speakingBriefing, setSpeakingBriefing] = useState(false);
   const briefingSpeakIdRef = useRef(0);
   const [pendingAction, setPendingAction] = useState<PendingSwitchAction | null>(null);
@@ -203,6 +208,7 @@ export default function App({
       if (document.hidden) {
         briefingSpeakIdRef.current += 1;
         setSpeakingBriefing(false);
+        setPendingAutoArm(null);
         synthesis.cancel();
         voice.cancelAssistant?.();
         voice.cancel();
@@ -220,27 +226,38 @@ export default function App({
 
   const goToday = () => {
     stopSpeech();
+    setPendingAutoArm(null);
     setAssistantOpen(false);
     setDetailId(null);
     if (workflow.phase === 'finalized') controller.closeReceipt();
     else controller.suspend();
     setPage('today');
   };
-  const selectBeneficiary = (id: string) => {
+  const selectBeneficiary = (id: string, options?: { autoArmMic?: boolean }) => {
     const beneficiary = beneficiaries.find((item) => item.id === id);
     if (!beneficiary) return;
     if (workflow.phase === 'finalized' && !controller.closeReceipt()) return;
+    const canQueueAutoArm = Boolean(options?.autoArmMic) && effectiveVoiceConsent === 'granted';
     const { engine } = controller.getSnapshot();
     if (engine?.visit.beneficiaryId === id && !workflow.correctionMeta && !workflow.followUpTask) {
       setPage('visit');
+      setPendingAutoArm(
+        canQueueAutoArm ? { beneficiaryId: id, token: ++autoArmSeqRef.current } : null,
+      );
       return;
     }
     if (engine) {
+      setPendingAutoArm(null);
       dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setPendingAction({ kind: 'beneficiary', id });
+      setPendingAction({ kind: 'beneficiary', id, autoArmMic: canQueueAutoArm });
       return;
     }
-    if (controller.start(beneficiary)) setPage('visit');
+    if (controller.start(beneficiary)) {
+      setPage('visit');
+      setPendingAutoArm(
+        canQueueAutoArm ? { beneficiaryId: id, token: ++autoArmSeqRef.current } : null,
+      );
+    }
   };
   const startCorrectionTask = (visit: Visit, request: CorrectionRequest) => {
     stopSpeech();
@@ -274,12 +291,14 @@ export default function App({
   };
   const openAction = (action: 'reset' | 'discard') => {
     stopSpeech();
+    setPendingAutoArm(null);
     setAssistantOpen(false);
     dialogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActionDialog(action);
   };
   const confirmAction = () => {
     stopSpeech();
+    setPendingAutoArm(null);
     setAssistantOpen(false);
     if (actionDialog === 'reset') {
       runner?.cancel();
@@ -400,7 +419,23 @@ export default function App({
         if (workflow.editingField === 'symptoms' || workflow.editingField === 'medicinesGiven') return <OptionalReview {...props} voice={voice} />;
         if (workflow.editingField) return <CorrectionScreen {...props} voice={voice} />;
         return <Capture {...props} voice={voice} savedVisits={savedVisits} vocabulary={activeVocabulary} />;
-      default: return <Capture {...props} voice={voice} savedVisits={savedVisits} vocabulary={activeVocabulary} />;
+      default: return (
+        <Capture
+          {...props}
+          voice={voice}
+          savedVisits={savedVisits}
+          vocabulary={activeVocabulary}
+          autoArmToken={
+            page === 'visit'
+            && workflow.phase === 'ready'
+            && pendingAutoArm !== null
+            && pendingAutoArm.beneficiaryId === workflow.engine?.visit.beneficiaryId
+              ? pendingAutoArm.token
+              : null
+          }
+          onConsumeAutoArm={consumeAutoArm}
+        />
+      );
     }
   };
 
@@ -455,6 +490,7 @@ export default function App({
             currentRoute={currentRoute}
             onNavigate={navigateFromAssistant}
             onSelectPatient={(id) => { setAssistantOpen(false); selectBeneficiary(id); }}
+            onHandsFreeSelectPatient={(id) => { setAssistantOpen(false); selectBeneficiary(id, { autoArmMic: true }); }}
             onOpenVisitDetail={(visitId) => { setAssistantOpen(false); showSavedDetails(visitId); }}
             onOpenReview={() => { setAssistantOpen(false); openReviewFromAssistant(); }}
             onStartCorrection={(visit, req) => { setAssistantOpen(false); startCorrectionTask(visit, req); }}
@@ -555,13 +591,13 @@ export default function App({
           {profile && <section className="settings-section profile-row" aria-label={hi.signedInAs}>
             <span className="bc-avatar" aria-hidden="true">{profile.name.charAt(0)}</span>
             <span className="profile-text"><strong>{profile.name}</strong><span className="small muted">{hi.ashaId} {profile.ashaId}</span></span>
-            <button type="button" className="button button--secondary profile-signout" onClick={() => { setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
+            <button type="button" className="button button--secondary profile-signout" onClick={() => { setPendingAutoArm(null); setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
           </section>}
           <Settings simulatedOffline={simulatedOffline} onToggleOffline={toggleOffline} settingsWriteFailed={settingsWriteFailed}
             pendingSync={persisted?.outbox.length} capabilities={capabilities} consent={effectiveVoiceConsent}
             vocabulary={activeVocabulary} beneficiaries={beneficiaries} repository={repository} voice={voice}
             onGrantConsent={grantAssistantConsent}
-            onRevoke={() => { setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.revokeConsent(); }} onAnm={() => { setAssistantOpen(false); stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
+            onRevoke={() => { setPendingAutoArm(null); setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.revokeConsent(); }} onAnm={() => { setPendingAutoArm(null); setAssistantOpen(false); stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
         </>}
         {page === 'anm' && (repository && persisted
           ? <AnmDashboard repository={repository} snapshot={persisted} onReturn={() => { stopSpeech(); setPage('today'); }} onReset={() => openAction('reset')} />
@@ -580,7 +616,12 @@ export default function App({
         closeDialog();
         if (nextAction.kind === 'beneficiary') {
           const beneficiary = beneficiaries.find((item) => item.id === nextAction.id);
-          if (beneficiary && controller.start(beneficiary)) setPage('visit');
+          if (beneficiary && controller.start(beneficiary)) {
+            setPage('visit');
+            if (nextAction.autoArmMic) {
+              setPendingAutoArm({ beneficiaryId: beneficiary.id, token: ++autoArmSeqRef.current });
+            }
+          }
         } else if (nextAction.kind === 'correction') {
           if (controller.startCorrection(nextAction.visit, nextAction.request)) setPage('visit');
         } else if (controller.startFollowUp(nextAction.beneficiary, nextAction.task)) {

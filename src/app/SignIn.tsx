@@ -1,13 +1,20 @@
 import { useId, useState } from 'react';
 import { PrefToggles } from '../components/PrefToggles';
+import { WireLaunchSplash } from '../components/WireLaunchSplash';
+import { canPlayWireSplash } from '../components/wireSplashSupport';
 import { WireLogo } from '../components/WireLogo';
 import { hi } from '../i18n';
 import { useLang } from '../i18n/locale';
-import { isValidAshaId, signIn } from './profile';
+import { isValidAshaId, signIn, type AshaProfile } from './profile';
+
+type SignInProps = {
+  onSignedIn?: (profile: AshaProfile) => void;
+};
 
 /** First screen: the ASHA gives her name and ASHA ID once; the app then greets her by name. */
-export function SignIn() {
+export function SignIn({ onSignedIn }: SignInProps = {}) {
   useLang(); // re-render in the new language
+  const [revealed, setRevealed] = useState<boolean>(() => !canPlayWireSplash());
   const [name, setName] = useState('');
   const [ashaId, setAshaId] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -16,9 +23,13 @@ export function SignIn() {
     const trimmed = name.trim();
     if (!trimmed) return setError(hi.nameMissing);
     if (!isValidAshaId(ashaId)) return setError(hi.idInvalid);
-    if (!signIn({ name: trimmed, ashaId })) setError(hi.profileSaveFailed);
+    const nextProfile: AshaProfile = { name: trimmed, ashaId };
+    if (!signIn(nextProfile)) return setError(hi.profileSaveFailed);
+    onSignedIn?.(nextProfile);
   };
-  return <main className="signin">
+  return <>
+    <WireLaunchSplash mode="launch" onReveal={() => setRevealed(true)} />
+    <main className={`signin wire-reveal-target${revealed ? ' is-revealed' : ''}`}>
     <div className="signin-top"><PrefToggles /></div>
     <div className="signin-hero">
       <WireLogo size={208} />
@@ -43,5 +54,5 @@ export function SignIn() {
       </button>
       <p className="signin-fine">{hi.demoOnly}</p>
     </form>
-  </main>;
+  </main></>;
 }

@@ -12,6 +12,7 @@ import { formatSavedTime, persistenceCopy } from '../../i18n/persistence';
 import { reviewCopy } from '../../i18n/review';
 import { hindiOf } from '../../i18n/locale';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
+import { playEarcon } from '../../services/speech/earcons';
 import type { SyncState } from '../../services/sync';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import { VisitSyncStatus } from './VisitHistory';
@@ -37,6 +38,7 @@ export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSyn
   useEffect(() => {
     if (!announcementSession) return;
     navigator.vibrate?.([14, 36, 20]);
+    playEarcon('save');
   }, [announcementSession]);
   useEffect(() => {
     if (!announcementSession || !synthesis) return;

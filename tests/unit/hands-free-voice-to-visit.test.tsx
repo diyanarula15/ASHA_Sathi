@@ -1,0 +1,371 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../../src/app/App';
+import { resolveDirectBeneficiaryUtterance } from '../../src/domain/assistantCore';
+import { createVisitController } from '../../src/features/visit-workflow/controller';
+import { createVoiceCapture } from '../../src/features/voice/voiceCapture';
+import { createBeneficiaries } from '../../src/fixtures/beneficiaries';
+import { fixedClock } from '../../src/fixtures/clock';
+import { hi } from '../../src/i18n';
+import { setLang } from '../../src/i18n/locale';
+import { p0Copy } from '../../src/i18n/p0';
+import { createLocalVisitRepository } from '../../src/services/persistence/localRepository';
+import type { LiveRecognizer, RecordingSnapshot, SpeechSynthesisProvider } from '../../src/services/speech/contracts';
+import {
+  ASSISTANT_AUTO_LISTEN_MS,
+  ASSISTANT_CLARIFICATION_RELISTEN_MS,
+  ASSISTANT_HANDOFF_MS,
+  ASSISTANT_HANDOFF_TTS_MAX_MS,
+  CAPTURE_AUTO_ARM_MS,
+  isHandsFreeVoiceEnabled,
+  setHandsFreeVoiceEnabled,
+} from '../../src/services/speech/handsFree';
+
+function createControlledVoice(options?: {
+  initialConsentGranted?: boolean;
+  speakMode?: 'instant' | 'manual' | 'hang';
+}) {
+  const repository = createLocalVisitRepository({ clock: fixedClock });
+  const controller = createVisitController({ clock: fixedClock, persistence: repository });
+  if (options?.initialConsentGranted !== false) {
+    controller.grantConsent?.();
+  }
+
+  let active = false;
+  let onUpdate: ((snap: RecordingSnapshot) => void) | null = null;
+  let activeContext: string | undefined;
+  const startedContexts: Array<string | undefined> = [];
+
+  const recognizer: LiveRecognizer = {
+    start: vi.fn((opts, update) => {
+      active = true;
+      onUpdate = update;
+      activeContext = opts.context;
+      startedContexts.push(opts.context);
+      update({
+        recordingId: opts.recordingId,
+        status: 'listening',
+        finalText: '',
+        interimText: '',
+        soundDetected: null,
+        audioLevel: 0.25,
+        elapsedMs: 10,
+        runCount: 1,
+        endReason: null,
+        error: null,
+      });
+      return true;
+    }),
+    stop: vi.fn(() => {
+      active = false;
+    }),
+    cancel: vi.fn(() => {
+      active = false;
+      onUpdate = null;
+    }),
+    isActive: () => active,
+  };
+
+  let pendingSpeakResolve: (() => void) | null = null;
+  const synthesis: SpeechSynthesisProvider = {
+    getVoices: () => [{ id: 'hi', language: 'hi-IN', name: 'Hindi' }],
+    speak: vi.fn(() => {
+      if (options?.speakMode === 'hang') return new Promise<void>(() => {});
+      if (options?.speakMode === 'manual') {
+        return new Promise<void>((resolve) => { pendingSpeakResolve = resolve; });
+      }
+      return Promise.resolve();
+    }),
+    cancel: vi.fn(() => {
+      pendingSpeakResolve?.();
+      pendingSpeakResolve = null;
+    }),
+  };
+
+  const voice = createVoiceCapture({
+    recognizer,
+    synthesis,
+    controller,
+    isOnline: () => true,
+    capabilities: () => ({
+      recognition: 'standard',
+      recognitionSupported: true,
+      synthesisSupported: true,
+      hindiVoiceAvailable: true,
+    }),
+    createId: () => `rec-${startedContexts.length + 1}`,
+  });
+
+  const emitFinal = (text: string) => {
+    if (!onUpdate) throw new Error('No active recognizer session');
+    const cb = onUpdate;
+    active = false;
+    onUpdate = null;
+    cb({
+      recordingId: `rec-${startedContexts.length}`,
+      status: 'completed',
+      finalText: text,
+      interimText: '',
+      soundDetected: true,
+      audioLevel: 0,
+      elapsedMs: 400,
+      runCount: 1,
+      endReason: 'silence',
+      error: null,
+    });
+  };
+
+  const resolveSpeak = () => {
+    const fn = pendingSpeakResolve;
+    pendingSpeakResolve = null;
+    fn?.();
+  };
+
+  return {
+    repository,
+    controller,
+    voice,
+    synthesis,
+    recognizer,
+    startedContexts,
+    getActiveContext: () => activeContext,
+    emitFinal,
+    resolveSpeak,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+  setLang('hi');
+  setHandsFreeVoiceEnabled(true);
+  window.localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe('Hands-Free Voice-to-Visit Automation', () => {
+  it('resolves bare spoken beneficiary names safely without hijacking unrelated sentences', () => {
+    const beneficiaries = createBeneficiaries(fixedClock);
+
+    expect(resolveDirectBeneficiaryUtterance('मीना देवी', beneficiaries)).toMatchObject({
+      status: 'unique',
+      beneficiary: { id: 'P04' },
+    });
+    expect(resolveDirectBeneficiaryUtterance('Meena', beneficiaries)).toMatchObject({
+      status: 'unique',
+      beneficiary: { id: 'P04' },
+    });
+    expect(resolveDirectBeneficiaryUtterance('कमला जी', beneficiaries)).toMatchObject({
+      status: 'unique',
+      beneficiary: { id: 'P02' },
+    });
+    expect(resolveDirectBeneficiaryUtterance('रमेश वाली सुनीता', beneficiaries)).toMatchObject({
+      status: 'unique',
+      beneficiary: { id: 'P01' },
+    });
+    expect(resolveDirectBeneficiaryUtterance('सुनीता देवी', beneficiaries)).toMatchObject({
+      status: 'ambiguous',
+      matches: expect.arrayContaining([
+        expect.objectContaining({ id: 'P01' }),
+        expect.objectContaining({ id: 'P05' }),
+      ]),
+    });
+
+    // Sentences containing unrelated tokens (even with "आशा") must never falsely open a beneficiary.
+    expect(resolveDirectBeneficiaryUtterance('आशा कार्यकर्ता', beneficiaries)).toEqual({ status: 'none' });
+    expect(resolveDirectBeneficiaryUtterance('आशा से बात करो', beneficiaries)).toEqual({ status: 'none' });
+    expect(resolveDirectBeneficiaryUtterance('मौसम कैसा है', beneficiaries)).toEqual({ status: 'none' });
+    expect(resolveDirectBeneficiaryUtterance('अज्ञात वाक्य', beneficiaries)).toEqual({ status: 'none' });
+  });
+
+  it('runs complete 1-tap hands-free voice-to-visit: open assistant -> auto-listen -> bare name -> verified handoff -> Capture -> auto-arm clinical mic -> extract', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    // Single tap on the Assistant trigger button.
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(h.startedContexts).toHaveLength(0);
+
+    // After sheet glide buffer, Assistant mic starts listening automatically.
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    expect(h.startedContexts).toEqual(['assistant']);
+    expect(screen.getByRole('button', { name: p0Copy.assistant.stopMic })).toBeVisible();
+
+    // Speak bare patient name "मीना देवी" — enters verified handoff countdown without immediate teleport.
+    await act(async () => { h.emitFinal('मीना देवी'); });
+    expect(screen.getByTestId('assistant-handoff-progress')).toBeVisible();
+    expect(screen.queryByTestId('working-draft')).not.toBeInTheDocument();
+
+    // After verified handoff delay, Assistant closes and Capture opens for P04 with auto-arming banner.
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 50); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P04');
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-phase', 'ready');
+    expect(screen.getByTestId('hands-free-arming')).toBeVisible();
+
+    // After echo-tail silence buffer, Capture auto-arms the clinical visit_summary microphone automatically!
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 50); });
+    expect(h.startedContexts).toEqual(['assistant', 'visit_summary']);
+    expect(screen.queryByTestId('hands-free-arming')).not.toBeInTheDocument();
+
+    // Speak the full clinical note hands-free -> transitions directly to ExtractedReview.
+    await act(async () => {
+      h.emitFinal('सात महीने, BP 122 by 80, IFA दिया, एक हफ्ते बाद फॉलो अप');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: 'निकाली गई जानकारी' })).toBeVisible();
+  });
+
+  it('never auto-picks duplicate Sunita Devi, auto-re-listens once for spoken clarification, then hands off to Capture + mic', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    expect(h.startedContexts).toEqual(['assistant']);
+
+    // Speaking "सुनीता देवी" must show mandatory clarification, never auto-open either Sunita.
+    await act(async () => { h.emitFinal('सुनीता देवी'); });
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(p0Copy.assistant.clarificationPrompt)).toBeVisible();
+    expect(screen.queryByTestId('working-draft')).not.toBeInTheDocument();
+
+    // After clarification TTS + echo-tail pause, Assistant auto-re-listens once.
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_CLARIFICATION_RELISTEN_MS + 50); });
+    expect(h.startedContexts).toEqual(['assistant', 'assistant']);
+
+    // Speak "रमेश वाली" -> resolves uniquely to P01 -> verified handoff -> Capture -> clinical mic auto-arms.
+    await act(async () => { h.emitFinal('रमेश वाली'); });
+    expect(screen.getByTestId('assistant-handoff-progress')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 50); });
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P01');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 50); });
+    expect(h.startedContexts).toEqual(['assistant', 'assistant', 'visit_summary']);
+  });
+
+  it('lets the ASHA cancel auto-handoff with Stay, cancel Capture auto-arming with Stop, and toggle Hands-Free off in Settings', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    // 1. Cancel auto-handoff via Stay button
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    await act(async () => { h.emitFinal('मीना देवी'); });
+    expect(screen.getByTestId('assistant-handoff-progress')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.stayHere }));
+    expect(screen.queryByTestId('assistant-handoff-progress')).not.toBeInTheDocument();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 500); });
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(screen.queryByTestId('working-draft')).not.toBeInTheDocument();
+
+    // 2. Now open via a fresh command and cancel Capture's 650ms pre-roll banner
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.startMic }));
+    });
+    await act(async () => { h.emitFinal('कविता नहीं मीना देवी'); });
+    // Negated phrase rejected safely; speak clean name
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.startMic }));
+    });
+    await act(async () => { h.emitFinal('मीना देवी'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 50); });
+    const banner = screen.getByTestId('hands-free-arming');
+    fireEvent.click(within(banner).getByRole('button', { name: p0Copy.assistant.captureCancelArm }));
+    expect(screen.queryByTestId('hands-free-arming')).not.toBeInTheDocument();
+
+    const countBeforeWait = h.startedContexts.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 500); });
+    expect(h.startedContexts).toHaveLength(countBeforeWait);
+
+    // 3. Disable Hands-free in Settings -> opening Assistant does not auto-listen
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(hi.back) }));
+    fireEvent.click(screen.getByRole('button', { name: hi.settings }));
+    const hfSwitch = screen.getByRole('switch', { name: p0Copy.assistant.handsFreeLabel });
+    expect(hfSwitch).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(hfSwitch);
+    expect(hfSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(isHandsFreeVoiceEnabled()).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 500); });
+    expect(h.startedContexts).toHaveLength(countBeforeWait);
+  });
+
+  it('preserves DraftSwitchDialog guard when switching patients hands-free and only arms mic after explicit discard', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    // Start draft for P01 first, then return to Today
+    fireEvent.click(document.querySelector('button[data-beneficiary-id="P01"]')!);
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P01');
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(hi.back) }));
+
+    // Use hands-free voice to open P04 -> must show DraftSwitchDialog, never silently discard P01
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    await act(async () => { h.emitFinal('मीना देवी'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 50); });
+
+    const switchDialog = screen.getByRole('dialog');
+    expect(within(switchDialog).getByRole('button', { name: 'पुराना ड्राफ्ट जारी रखें' })).toBeVisible();
+    // Wait past auto-arm timeout while dialog is open -> mic must NOT start!
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 500); });
+    expect(h.startedContexts).toEqual(['assistant']);
+
+    // Explicitly discard old draft and start P04 -> now P04 opens and auto-arms Capture mic!
+    fireEvent.click(within(switchDialog).getByRole('button', { name: 'ड्राफ्ट हटाकर बदलें' }));
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P04');
+    expect(screen.getByTestId('hands-free-arming')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 50); });
+    expect(h.startedContexts).toEqual(['assistant', 'visit_summary']);
+  });
+
+  it('tapping a verified clarification candidate flows directly into Capture and auto-arms the clinical mic', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    await act(async () => { h.emitFinal('सुनीता देवी'); });
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /रमेश · घर 12/ }));
+    expect(screen.getByTestId('assistant-handoff-progress')).toBeVisible();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 50); });
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P01');
+    expect(screen.getByTestId('hands-free-arming')).toBeVisible();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 50); });
+    expect(h.startedContexts).toEqual(['assistant', 'visit_summary']);
+  });
+
+  it('waits for Assistant TTS before handoff (zero speaker feedback) and never deadlocks if TTS hangs', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice({ speakMode: 'hang' });
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    await act(async () => { h.emitFinal('मीना देवी'); });
+
+    // At 1.4s while TTS is still pending, stays on handoff card so speaker audio doesn't bleed into Capture mic.
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 100); });
+    expect(screen.getByTestId('assistant-handoff-progress')).toBeVisible();
+    expect(screen.queryByTestId('working-draft')).not.toBeInTheDocument();
+
+    // At max TTS ceiling (3.2s), proceeds cleanly without deadlocking!
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_TTS_MAX_MS); });
+    expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P04');
+  });
+});

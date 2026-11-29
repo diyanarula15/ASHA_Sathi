@@ -441,3 +441,70 @@ export function resolveBeneficiaryQuery(
   if (matches.length === 1) return { status: 'unique', beneficiary: matches[0]! };
   return { status: 'ambiguous', matches };
 }
+
+const DIRECT_NAME_CONNECTORS = new Set([
+  'की', 'के', 'का', 'को', 'से', 'जी', 'वाली', 'वाले', 'वाला', 'घर', 'नंबर', 'देवी', 'मरीज', 'मरीज़', 'पति', 'नाम',
+  'ki', 'ke', 'ka', 'ko', 'se', 'ji', 'wali', 'wale', 'wala', 'ghar', 'house', 'number', 'no', 'wife', 'of', 'devi', 'patient', 'husband', 'name',
+].map((w) => normalizeText(w)));
+
+/**
+ * Resolves a bare spoken/typed beneficiary name (e.g. "मीना देवी", "Meena", "रमेश वाली सुनीता",
+ * or a taught nickname) strictly when every non-connector token belongs to the matched patient(s).
+ * Prevents unrelated sentences that happen to contain a name like "आशा" from hijacking navigation.
+ */
+export function resolveDirectBeneficiaryUtterance(
+  rawText: string,
+  beneficiaries: readonly Beneficiary[],
+  vocabulary?: VocabularySnapshot,
+): PatientMatchResult {
+  const { text, tokens } = normalizeTranscript(rawText);
+  if (!text || tokens.length === 0 || tokens.length > 6) return { status: 'none' };
+
+  const match = resolveBeneficiaryQuery(rawText, beneficiaries, vocabulary);
+  if (match.status === 'none') return match;
+
+  const candidates = match.status === 'unique' ? [match.beneficiary] : match.matches;
+  const candidateIds = new Set(candidates.map((b) => b.id));
+  const allowedExact = new Set<string>();
+  const allowedPhonetic = new Set<string>();
+  const allowedHouses = new Set<string>();
+
+  for (const b of candidates) {
+    allowedHouses.add(normalizeText(b.householdLabel));
+    for (const term of searchTermsFor(b)) {
+      for (const word of term.split(/\s+/).filter(Boolean)) {
+        allowedExact.add(word);
+        const folded = foldHinglishPhonetic(word);
+        if (folded.length >= 3) allowedPhonetic.add(folded);
+      }
+    }
+  }
+  for (const entry of vocabulary?.entries ?? []) {
+    if (!entry.enabled || entry.target.kind !== 'beneficiary' || !candidateIds.has(entry.target.beneficiaryId)) continue;
+    for (const rawAlias of [entry.alias, entry.normalizedAlias]) {
+      for (const word of normalizeText(rawAlias).split(/\s+/).filter(Boolean)) {
+        allowedExact.add(word);
+        const folded = foldHinglishPhonetic(word);
+        if (folded.length >= 3) allowedPhonetic.add(folded);
+      }
+    }
+  }
+
+  let matchedContentToken = false;
+  for (const token of tokens) {
+    const t = token.text;
+    if (DIRECT_NAME_CONNECTORS.has(t)) continue;
+    if (allowedExact.has(t)) { matchedContentToken = true; continue; }
+    const folded = foldHinglishPhonetic(t);
+    if (folded.length >= 3 && allowedPhonetic.has(folded)) { matchedContentToken = true; continue; }
+    if (/^\d+$/.test(t) && allowedHouses.has(t)) { matchedContentToken = true; continue; }
+    const parsedNum = parseNumber(t);
+    if (parsedNum.status === 'parsed' && Number.isInteger(parsedNum.value) && allowedHouses.has(String(parsedNum.value))) {
+      matchedContentToken = true;
+      continue;
+    }
+    return { status: 'none' };
+  }
+
+  return matchedContentToken ? match : { status: 'none' };
+}

@@ -9,6 +9,11 @@ const latin: Readonly<Record<string, string>> = {
   'राजेश': 'Rajesh', 'विनोद': 'Vinod', 'अशोक': 'Ashok',
 };
 
+/** Display-only Latin spelling for search matching regardless of UI language. */
+export function latinName(name: string): string {
+  return latin[name] ?? name;
+}
+
 /** A person's name in the current interface language; unknown names are shown as stored. */
 export function personName(name: string): string {
   return getLang() === 'en' ? latin[name] ?? name : name;

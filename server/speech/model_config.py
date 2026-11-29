@@ -1,21 +1,25 @@
 """Pinned public Hindi-specialized Whisper CT2 weights; never include patient values in prompts."""
 import os
 from pathlib import Path
+import platform
 
 MODEL_ID = "ukta-app/whisper-hindi-ct2"
 MODEL_REVISION = "da34ed3b394c7466bd4277c1b3088b7f8a63aa2e"
 MODEL_NAME = "hindi-small"
 BAKED_MODEL_DIR = "/opt/whisper-hindi-ct2"
+# Hindi Devanagari uses ~2-3 GPT-2 byte-level BPE tokens per character; 18s speech windows
+# keep continuous Hindi dictation safely below Whisper's 448-token per-chunk decoder ceiling.
+CHUNK_LENGTH_SECONDS = 18
 
 PROMPTS_BY_CONTEXT: dict[str, str] = {
-    "visit_summary": "बीपी, बाय, बटा, IFA, आई एफ ए, TT, टी टी, फॉलो अप।",
+    "visit_summary": "बीपी, बाय, बटा, सूजन, बुखार, सिर दर्द, IFA, आई एफ ए, TT, टी टी, टिटनेस, फॉलो अप।",
     "confirmation": "हाँ, नहीं, जी हाँ, सही है, गलत है।",
     "assistant": "आज का सारांश, फॉलो अप, ओवरड्यू, क्लेम, भत्ता, सुधार, बकाया, विजिट, होम स्क्रीन।",
-    "bp": "बीपी, ब्लड प्रेशर, एक सौ, बाय, बटा।",
+    "bp": "बीपी, ब्लड प्रेशर, बाय, बटा।",
     "monthsPregnant": "महीने, महीना, गर्भावस्था।",
     "followUpDate": "दिन बाद, हफ्ते बाद, महीने बाद, अगली मुलाक़ात, फॉलो अप।",
-    "symptoms": "सूजन, बुखार, सिरदर्द, खून आना, धुंधला दिखना, कोई लक्षण नहीं।",
-    "medicinesGiven": "IFA, आई एफ ए, TT, टी टी, दे दिया, नहीं दिया, टीका लगा।",
+    "symptoms": "सूजन, बुखार, सिर दर्द, खून आना, धुंधला दिखना, कोई लक्षण नहीं।",
+    "medicinesGiven": "IFA, आई एफ ए, TT, टी टी, टिटनेस, दे दिया, नहीं दिया, टीका लगा।",
 }
 MEDICAL_PROMPT = PROMPTS_BY_CONTEXT["visit_summary"]
 
@@ -27,8 +31,28 @@ MAX_TOKENS_BY_CONTEXT: dict[str, int] = {
     "followUpDate": 48,
     "symptoms": 96,
     "medicinesGiven": 96,
-    "visit_summary": 384,
+    # 92 prompt tokens + 336 new tokens = 428 < Whisper's 448-token decoder ceiling.
+    "visit_summary": 336,
 }
+
+
+def get_device_and_compute_type() -> tuple[str, str]:
+    """Select device and compute type; auto-enables Apple Metal (MPS float16) when supported, else CPU int8."""
+    requested = str(os.environ.get("SPEECH_DEVICE") or "auto").strip().lower()
+    if requested == "cpu":
+        return "cpu", "int8"
+    if requested == "mps":
+        return "mps", "float16"
+    if requested == "auto" and platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64"):
+        try:
+            import ctranslate2
+
+            supported = ctranslate2.get_supported_compute_types("mps")
+            if "float16" in supported:
+                return "mps", "float16"
+        except Exception:
+            pass
+    return "cpu", "int8"
 
 
 def get_beam_size(model_name: str | None = None) -> int:

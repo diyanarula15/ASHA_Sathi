@@ -4,7 +4,7 @@ import { FOLLOW_UP_ANCHORS, MEDICINE_ALIASES, MONTH_UNITS } from '../language/al
 import { normalizeText } from '../language/normalize';
 import { parseNumber, parseOrdinal, type NumberParseResult } from '../language/numbers';
 import { validateFollowUpDate } from '../validation';
-import { candidate, clauseBounds, evidenceSpan, indices, missing, numberPrefix, numberSuffix, phraseMatches, type ParsedField, type Token, type TokenMatch } from './common';
+import { candidate, clauseBounds, evidenceSpan, indices, isNumberToken, missing, numberPrefix, numberSuffix, phraseMatches, type ParsedField, type Token, type TokenMatch } from './common';
 
 const months: readonly (readonly string[])[] = [
   ['january', 'jan', 'जनवरी'], ['february', 'feb', 'फरवरी', 'फ़रवरी'],
@@ -13,7 +13,7 @@ const months: readonly (readonly string[])[] = [
   ['september', 'sep', 'sept', 'सितंबर', 'सितम्बर'], ['october', 'oct', 'अक्टूबर'],
   ['november', 'nov', 'नवंबर', 'नवम्बर'], ['december', 'dec', 'दिसंबर', 'दिसम्बर'],
 ];
-const dayUnits = new Set(['din', 'दिन', 'day', 'days', 'डेज', 'डे']);
+const dayUnits = new Set(['din', 'दिन', 'day', 'days', 'डेज', 'डेज़', 'डैज', 'डे']);
 const weekUnits = new Set(['hafte', 'hafta', 'हफ्ते', 'हफ़्ते', 'हफ्ता', 'हफ़्ता', 'saptah', 'saptaah', 'सप्ताह', 'week', 'weeks', 'वीक', 'वीक्स']);
 const monthUnits = new Set(MONTH_UNITS.map((unit) => normalizeText(unit)));
 const afterWords = new Set(['baad', 'बाद', 'later']);
@@ -29,7 +29,9 @@ const NON_FOLLOWUP_OPTIONAL = [
 ];
 const UNRESOLVED_SPAN_BOUNDARIES = [
   ...NON_FOLLOWUP_OPTIONAL,
-  'बीपी', 'bp', 'गर्भवती', 'pregnant', 'प्रेग्नेंट', 'इंजेक्शन', 'injection',
+  ...Object.values(MEDICINE_ALIASES).flat(),
+  ...MONTH_UNITS,
+  'बीपी', 'bp', 'गर्भवती', 'pregnant', 'प्रेग्नेंट', 'प्रेग्नेंसी', 'इंजेक्शन', 'injection',
 ];
 const CLAUSE_END_VERBS = new Set([
   'है', 'हैं', 'था', 'थी', 'दी', 'दिया', 'गई', 'गया', 'ली', 'मिली', 'लगा', 'given', 'गिवन',
@@ -272,7 +274,11 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
           let localEnd = bounds.end;
           for (const other of boundaryAnchors) {
             if (other.start >= anchor.end && other.start < bounds.end) {
-              localEnd = Math.min(localEnd, other.start);
+              let cut = other.start;
+              if (monthUnits.has(tokens[other.start]?.text ?? '') && cut > anchor.end && isNumberToken(tokens[cut - 1])) {
+                cut -= 1;
+              }
+              localEnd = Math.min(localEnd, cut);
               break;
             }
           }

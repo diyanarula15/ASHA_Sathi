@@ -19,7 +19,7 @@ const wordSet = (list: readonly string[]): ReadonlySet<string> =>
   new Set(list.map((word) => normalizeTranscript(word).text));
 
 const NEGATIVE = wordSet([
-  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना', 'without', 'denied',
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'नॉट', 'no', 'बिना', 'without', 'denied', 'एब्सेंट', 'absent',
   'मना', 'mana', 'बंद', 'band', 'छोड़', 'chhod', 'रोक', 'rok', 'इनकार', 'inkar',
   'refused', 'refuse', 'stopped', 'stop', 'discontinued',
   'ठीक', 'thik', 'theek', 'उतर', 'utar', 'रुक', 'ruk', 'खत्म', 'khatm', 'khatam',
@@ -32,8 +32,8 @@ const COPULA_PHRASES = ['hai', 'hain', 'है', 'हैं', 'is'];
 const COPULA = wordSet(COPULA_PHRASES);
 /** Administration verbs. One list feeds both the classifier cues and consumption. */
 const ADMIN_PHRASES = [
-  'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'givan', 'गिवन', 'administered',
-  'दिया गया', 'दी गई', 'दिए गए', 'diya gaya',
+  'diya', 'di', 'diye', 'दिया', 'दी', 'दिए', 'दिये', 'given', 'givan', 'गिवन', 'गिवेन', 'administered',
+  'दिया गया', 'दी गई', 'दी गयी', 'दिए गए', 'diya gaya',
   'लगाया', 'लगाई', 'लगायी', 'लगा', 'लगी', 'लगे', 'lagaya', 'lagayi', 'lagai', 'laga', 'lagi', 'lage', 'lag gaya',
   'लगवाया', 'लगवाई', 'लगवायी', 'lagwaya', 'lagwayi',
   'ली', 'लिया', 'लिए', 'ले ली', 'ले लिया', 'li', 'liya', 'le li', 'le liya',
@@ -49,13 +49,18 @@ const FUTURE_AUX_CUES = cues([
   'जाना है', 'जाना', 'जा सकता', 'जाना चाहिए', 'jana hai', 'jana',
 ]);
 /** Infinitive or future plan verbs; "kal" alone is yesterday and never a plan. */
-const PLAN_VERB_CUES = cues(['dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे', 'planned', 'planning', 'plan', 'will', 'prescribed']);
+const PLAN_VERB_CUES = cues([
+  'dena', 'deni', 'denge', 'देना', 'देनी', 'देंगे',
+  'lagega', 'lagegi', 'lagenge', 'lagana', 'lagana hai', 'lagna hai',
+  'लगेगा', 'लगेगी', 'लगेंगे', 'लगना', 'लगना है', 'लगाना', 'लगाना है', 'लगाएँगे', 'लगाएंगे',
+  'planned', 'planning', 'plan', 'will', 'prescribed',
+]);
 const FUTURE_CUES = [...FUTURE_AUX_CUES, ...PLAN_VERB_CUES];
 const PROGRESSIVE_CUES = cues(['raha hai', 'rahi hai', 'rahe hai', 'rahe hain', 'रहा है', 'रही है', 'रहे हैं']);
 const COPULA_CUES = cues(COPULA_PHRASES);
 /** Verb-like tokens that state a fact; the first one after a mention closes its own clause. */
 const PREDICATE_CUES = [...COPULA_CUES, ...PROGRESSIVE_CUES, ...ADMIN_CUES, ...FUTURE_CUES].sort((a, b) => b.length - a.length);
-const COORDINATORS = wordSet(['aur', 'और', 'and', 'tatha', 'तथा']);
+const COORDINATORS = wordSet(['aur', 'और', 'and', 'एंड', 'एण्ड', 'tatha', 'तथा']);
 const ALTERNATIVES = wordSet(['ya', 'या', 'or']);
 const BHI = wordSet(['bhi', 'भी']);
 
@@ -82,7 +87,7 @@ const INTERRUPTING = [...CONDITIONAL, ...INSTRUCTION, ...DISCUSSION].sort((a, b)
 
 /** Words that may precede a mention inside the same clause and belong to its scope. */
 const QUALIFIER = wordSet([
-  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना', 'without', 'denied',
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'नॉट', 'no', 'बिना', 'without', 'denied', 'एब्सेंट', 'absent',
   'shayad', 'शायद', 'maybe', 'possibly', 'sambhav', 'संभव', 'unclear',
   'kya', 'क्या', 'agar', 'agr', 'अगर', 'yadi', 'यदि', 'if', 'jab', 'जब', 'when',
   'pehle', 'पहले', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous',
@@ -91,10 +96,10 @@ const QUALIFIER = wordSet([
 ]);
 const QUALIFIER_BRIDGES = wordSet([
   'तो', 'ही', 'भी', 'bhi', 'है', 'हैं', 'महीने', 'महीना', 'बार', 'मुलाकात', 'में', 'की', 'का', 'के', 'to', 'hi', 'in', 'visit',
-  'हल्का', 'हल्की', 'हल्के', 'थोड़ा', 'थोड़ी', 'mild', 'slight',
+  'हल्का', 'हल्की', 'हल्के', 'थोड़ा', 'थोड़ी', 'mild', 'slight', 'माइल्ड',
 ]);
 const QUALIFIER_ANCHORS = wordSet([
-  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'no', 'बिना', 'without', 'denied',
+  'nahi', 'nahin', 'naheen', 'na', 'नहीं', 'नही', 'नहि', 'न', 'ना', 'not', 'नॉट', 'no', 'बिना', 'without', 'denied', 'एब्सेंट', 'absent',
   'pehle', 'पहले', 'pichhle', 'पिछले', 'pichhli', 'पिछली', 'last', 'previous',
   'shayad', 'शायद', 'maybe', 'agar', 'अगर', 'yadi', 'यदि', 'if', 'ab', 'abhi', 'अब', 'अभी',
 ]);
@@ -102,9 +107,12 @@ const QUALIFIER_ANCHORS = wordSet([
 const GENERAL_SYMPTOM_ABSENCE = [
   'no symptoms', 'no symptom', 'koi lakshan nahi', 'कोई लक्षण नहीं',
   'koi dikkat nahi', 'कोई दिक्कत नहीं',
+  'नो सिम्पटम्स', 'नो सिंप्टम्स', 'नो सिम्टम्स', 'नो सिम्टन्स',
+  'नॉ सिम्पटम्स', 'नॉ सिम्टम्स', 'नौ सिम्टम्स', 'नौ सिम्टन्स',
 ];
 const GENERAL_MEDICINE_ABSENCE = [
   'no medicines given', 'no medicine given', 'no medicine',
+  'नो मेडिसिन', 'नो मेडिसिन्स', 'नो मेडिसिन गिवन',
   'koi dawa nahi di', 'कोई दवा नहीं दी',
   'koi dawai nahi di', 'कोई दवाई नहीं दी', 'कोई दवा नहीं मिली',
 ];
@@ -217,17 +225,20 @@ function joinKind(word: string): 'alternative' | 'coordination' | null {
   return null;
 }
 
-function groupMentions(tokens: readonly Token[], mentions: readonly Mention[]): Group[] {
+function groupMentions(tokens: readonly Token[], mentions: readonly Mention[], allowAdjacent = false): Group[] {
   const groups: Group[] = [];
   for (const mention of mentions) {
     const group = groups[groups.length - 1];
     const previous = group?.members[group.members.length - 1];
-    const kind = group && previous && !previous.general && !mention.general && mention.start - previous.end === 1
-      ? joinKind(tokens[previous.end]!.text)
-      : null;
+    const gap = group && previous && !previous.general && !mention.general ? mention.start - previous.end : -1;
+    const kind = gap === 1
+      ? joinKind(tokens[previous!.end]!.text)
+      : allowAdjacent && gap === 0 && previous!.code !== mention.code
+        ? 'coordination'
+        : null;
     if (group && previous && kind) {
       group.members.push(mention);
-      group.joiners.push(previous.end);
+      if (gap === 1) group.joiners.push(previous.end);
       group.alternative = group.alternative || kind === 'alternative';
     } else {
       groups.push({ members: [mention], alternative: false, joiners: [] });
@@ -290,6 +301,7 @@ const TRAILING_FOLLOWUP_PREFIX = wordSet(['अगले', 'अगली', 'agle'
 
 function hasTrailingFollowUpInterval(tailWords: readonly string[]): boolean {
   if (tailWords.length < 2) return false;
+  if (TRAILING_FOLLOWUP_AFTER.has(tailWords[tailWords.length - 1]!)) return true;
   for (let i = 0; i < tailWords.length; i += 1) {
     if (!TRAILING_FOLLOWUP_UNITS.has(tailWords[i]!)) continue;
     const prev = tailWords[i - 1] ?? '';
@@ -439,7 +451,7 @@ function parseOptional(field: 'symptoms' | 'medicinesGiven', transcript: string,
   const other = medicine ? symptomMentionsOf(tokens, context.vocabulary) : medicineMentionsOf(tokens, context.vocabulary);
   const anchors: TokenMatch[] = [...own, ...other, ...phraseMatches(tokens, BP_ANCHORS), ...phraseMatches(tokens, FOLLOW_UP_ANCHORS)];
 
-  const units: Unit[] = groupMentions(tokens, own).map((group) => ({
+  const units: Unit[] = groupMentions(tokens, own, medicine).map((group) => ({
     ...group,
     ...unitScope(tokens, group.members, anchors),
     general: group.members[0]!.general,

@@ -1,10 +1,11 @@
-import { useId, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { Icon } from '../../components/Icon';
 import { WireMicHalo, type MicHaloState } from '../../components/WireMicHalo';
 import { useLang } from '../../i18n/locale';
 import { failureMessage, voiceCopy } from '../../i18n/voice';
 import type { RecordingSnapshot } from '../../services/speech/contracts';
+import { playEarcon } from '../../services/speech/earcons';
 import type { ListeningContext, VoiceCapture, VoiceCaptureState } from './contracts';
 import { getLocalSpeechStatus, subscribeLocalSpeech } from '../../services/speech/localStatus';
 import '../../styles/voice.css';
@@ -117,6 +118,23 @@ export function MicControl({
           : completed
             ? 'completed'
             : 'idle';
+
+  // Play subtle acoustic earcons on live recording status transitions (never on initial mount).
+  const prevStatusRef = useRef<string>(status);
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = status;
+    if (!ours || prev === status) return;
+    if (status === 'listening' && prev !== 'listening') {
+      playEarcon('start');
+    } else if (status === 'stopping' && prev === 'listening') {
+      playEarcon('stop');
+    } else if (status === 'completed' && (prev === 'listening' || prev === 'stopping')) {
+      playEarcon('complete');
+    } else if (status === 'error' && (prev === 'connecting' || prev === 'listening' || prev === 'stopping')) {
+      playEarcon('error');
+    }
+  }, [ours, status]);
 
   // Press-and-hold: a tap records hands-free; holding records until release unless slid up onto the lock.
   const [hold, setHold] = useState<{ y: number; at: number; dy: number; locked: boolean } | null>(null);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '../../components/Icon';
 import { Loader } from '../../components/Loader';
 import { PatientMemoryCard } from '../../components/PatientMemoryCard';
@@ -14,9 +14,11 @@ import { PRIMARY_TRANSCRIPT } from '../../fixtures/transcripts';
 import { formatDate, hi } from '../../i18n';
 import { captureCopy, findingLabel, inputModeLabels } from '../../i18n/capture';
 import { useLang } from '../../i18n/locale';
+import { p0Copy } from '../../i18n/p0';
 import { voiceCopy } from '../../i18n/voice';
+import { CAPTURE_AUTO_ARM_MS } from '../../services/speech/handsFree';
 import { MicControl } from '../voice/MicControl';
-import type { VoiceCapture } from '../voice/contracts';
+import type { VoiceCapture, VoiceCaptureState } from '../voice/contracts';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import '../../styles/capture.css';
 
@@ -26,7 +28,13 @@ type CaptureProps = {
   voice?: VoiceCapture;
   savedVisits?: readonly Visit[];
   vocabulary?: VocabularySnapshot;
+  /** One-shot hands-free handoff token from VoiceAssistant; auto-arms the clinical mic once after a short silence buffer. */
+  autoArmToken?: number | null;
+  onConsumeAutoArm?: (token: number) => void;
 };
+
+const subscribeNoop = () => () => {};
+const noVoiceState = (): VoiceCaptureState | null => null;
 
 const CHECKLIST_FIELDS: readonly ClinicalField[] = [
   'monthsPregnant', 'bp', 'followUpDate', 'symptoms', 'medicinesGiven',
@@ -110,12 +118,19 @@ function togglePhrase(current: string, phrase: string): string {
   return /[.।,?!;\n]$/u.test(trimmed) ? `${trimmed} ${phrase}` : `${trimmed}। ${phrase}`;
 }
 
-export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }: CaptureProps) {
+export function Capture({
+  snapshot, controller, voice, savedVisits, vocabulary, autoArmToken = null, onConsumeAutoArm,
+}: CaptureProps) {
   const lang = useLang();
   const transcriptRef = useRef<HTMLTextAreaElement>(null);
   const quickAssistRef = useRef<HTMLDetailsElement>(null);
   const speakSeqRef = useRef(0);
   const speakingRef = useRef(false);
+  const voiceState = useSyncExternalStore(
+    voice?.subscribe ?? subscribeNoop,
+    voice?.getState ?? noVoiceState,
+    voice?.getState ?? noVoiceState,
+  );
   const context = snapshot.context;
   const sessionId = context?.sessionId ?? '';
   const [speakingState, setSpeakingState] = useState<{ sessionId: string; active: boolean }>({
@@ -128,6 +143,40 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
   const transcriptInput = snapshot.transcriptInput;
   const beneficiaryId = visit?.beneficiaryId ?? beneficiary?.id ?? context?.beneficiaryId ?? '';
   const referenceDate = visit?.visitDate ?? dateInTimeZone(systemClock());
+  const voiceAvailable = voiceState?.availability === 'available';
+  const voiceActive = Boolean(
+    voiceState?.recording && ['connecting', 'listening', 'stopping'].includes(voiceState.recording.status),
+  );
+  const canAutoArm = Boolean(
+    autoArmToken !== null
+    && voice
+    && context
+    && snapshot.phase === 'ready'
+    && transcriptInput.trim().length === 0
+    && snapshot.submittedTranscript.trim().length === 0
+    && voiceAvailable
+    && !voiceActive,
+  );
+
+  // One-shot hands-free mic auto-arming after an echo-tail silence buffer. StrictMode-safe (cleanup only cancels timer).
+  useEffect(() => {
+    if (autoArmToken === null || !voice) return;
+    if (voiceActive || voice.isBusy?.() || transcriptInput.trim().length > 0 || snapshot.submittedTranscript.trim().length > 0) {
+      onConsumeAutoArm?.(autoArmToken);
+      return;
+    }
+    if (!canAutoArm) return;
+    const timer = setTimeout(() => {
+      onConsumeAutoArm?.(autoArmToken);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (voice.isBusy?.()) return;
+      voice.start({ kind: 'visit_summary' });
+    }, CAPTURE_AUTO_ARM_MS);
+    return () => { clearTimeout(timer); };
+  }, [
+    autoArmToken, canAutoArm, onConsumeAutoArm, snapshot.submittedTranscript,
+    transcriptInput, voice, voiceActive,
+  ]);
 
   const memory = useMemo(() => {
     if (!savedVisits || !beneficiaryId) return null;
@@ -205,6 +254,13 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
     && snapshot.submittedTranscript.trim().length > 0
     && snapshot.transcriptInput.trim().length > 0;
   const appendMode = snapshot.appendTranscript ?? true;
+  const checklistEntries = CHECKLIST_FIELDS.map((field) => ({
+    field,
+    entry: checklistEntry(field, preview, visit),
+  }));
+  const requiredReadyCount = checklistEntries.filter(
+    ({ field, entry }) => isRequiredField(field) && entry.status === 'ready',
+  ).length;
   return (
     <section className="capture-workflow" aria-busy={processing}>
       <div className="capture-voice-hero">
@@ -222,6 +278,20 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
             />
             <span>{hi.appendVoice}</span>
           </label>
+        )}
+
+        {canAutoArm && autoArmToken !== null && (
+          <div className="capture-autoarm-banner" data-testid="hands-free-arming" aria-live="polite">
+            <span className="capture-autoarm-dot" aria-hidden="true" />
+            <span className="capture-autoarm-text">{p0Copy.assistant.captureAutoArming}</span>
+            <button
+              type="button"
+              className="capture-autoarm-cancel"
+              onClick={() => onConsumeAutoArm?.(autoArmToken)}
+            >
+              {p0Copy.assistant.captureCancelArm}
+            </button>
+          </div>
         )}
 
         {voice ? (
@@ -256,38 +326,39 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
 
       <div className="capture-disclosure-stack">
         <div className="capture-checklist-section">
-          <p className="capture-checklist-title">{captureCopy.checklistTitle}</p>
+          <div className="capture-checklist-head">
+            <p className="capture-checklist-heading">{captureCopy.checklistHeading}</p>
+            <p className="capture-checklist-progress" data-complete={requiredReadyCount === 3 || undefined}>
+              {captureCopy.requiredProgress(requiredReadyCount, 3)}
+            </p>
+          </div>
           <ul className="capture-checklist" aria-label={captureCopy.checklistTitle}>
-            {CHECKLIST_FIELDS.map((field) => {
-              const entry = checklistEntry(field, preview, visit);
-              return (
-                <li key={field}>
-                  <button
-                    type="button"
-                    className="capture-pill"
-                    data-field={field}
-                    data-state={entry.status}
-                    disabled={processing}
-                    onClick={() => {
-                      if (processing) return;
-                      if (isRequiredField(field)) {
-                        controller.editField(field, context);
-                      } else {
-                        if (quickAssistRef.current) quickAssistRef.current.open = true;
-                        quickAssistRef.current?.scrollIntoView?.({ block: 'nearest' });
-                        transcriptRef.current?.focus();
-                      }
-                    }}
-                  >
-                    <span className="capture-pill-icon" aria-hidden="true">{entry.symbol}</span>
-                    <span className="capture-pill-text">
-                      <span className="capture-pill-label">{captureCopy.labels[field]}</span>
-                      <span className="capture-pill-value">{entry.detail}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
+            {checklistEntries.map(({ field, entry }) => (
+              <li key={field}>
+                <button
+                  type="button"
+                  className="capture-pill"
+                  data-field={field}
+                  data-state={entry.status}
+                  disabled={processing}
+                  onClick={() => {
+                    if (processing) return;
+                    if (autoArmToken !== null) onConsumeAutoArm?.(autoArmToken);
+                    if (isRequiredField(field)) {
+                      controller.editField(field, context);
+                    } else {
+                      if (quickAssistRef.current) quickAssistRef.current.open = true;
+                      quickAssistRef.current?.scrollIntoView?.({ block: 'nearest' });
+                      transcriptRef.current?.focus();
+                    }
+                  }}
+                >
+                  <span className="capture-pill-icon" aria-hidden="true">{entry.symbol}</span>
+                  <span className="capture-pill-label">{captureCopy.labels[field]}</span>
+                  <span className="capture-pill-value">{entry.detail}</span>
+                </button>
+              </li>
+            ))}
           </ul>
         </div>
 
@@ -324,6 +395,7 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
                           disabled={processing}
                           onClick={() => {
                             if (processing) return;
+                            if (autoArmToken !== null) onConsumeAutoArm?.(autoArmToken);
                             controller.setTranscriptInput(togglePhrase(transcriptInput, chip.phrase), context);
                           }}
                         >
@@ -361,12 +433,15 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
             <textarea
               ref={transcriptRef}
               id="visit-transcript"
-              rows={5}
+              rows={3}
               maxLength={MAX_PARSER_TRANSCRIPT_CHARS}
               value={snapshot.transcriptInput}
               placeholder={captureCopy.transcriptPlaceholder}
               aria-describedby="visit-transcript-help capture-submit-help"
-              onChange={(event) => controller.setTranscriptInput(event.target.value, context)}
+              onChange={(event) => {
+                if (autoArmToken !== null) onConsumeAutoArm?.(autoArmToken);
+                controller.setTranscriptInput(event.target.value, context);
+              }}
             />
             <p id="capture-submit-help" className="small muted">{captureCopy.submitHelp}</p>
             {error && <p className="capture-error" role="alert">{error}</p>}

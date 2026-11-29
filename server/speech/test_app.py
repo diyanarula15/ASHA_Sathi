@@ -383,6 +383,7 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
     def test_load_model_retries_transient_failures_without_sleeping(self):
         fake_model = object()
         with (
+            patch.dict(os.environ, {"SPEECH_DEVICE": "cpu"}, clear=False),
             patch.object(speech_app, "LOAD_RETRY_DELAYS", (5, 15)),
             patch.object(speech_app.time, "sleep") as sleep_mock,
             patch.object(speech_app, "WhisperModel", side_effect=[RuntimeError("net"), fake_model]),
@@ -396,6 +397,63 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
             self.assertEqual(speech_app.state, "ready")
             self.assertIs(speech_app.model, fake_model)
             sleep_mock.assert_called_once_with(5)
+
+    def test_load_model_falls_back_from_mps_to_cpu_immediately(self):
+        fake_model = object()
+        with (
+            patch.dict(os.environ, {"SPEECH_DEVICE": "mps"}, clear=False),
+            patch.object(speech_app, "WhisperModel", side_effect=[RuntimeError("mps-init"), fake_model]) as whisper_cls,
+            patch.object(speech_app, "state", "loading"),
+            patch.object(speech_app, "model", None),
+            patch.object(speech_app, "active_model_name", model_config.MODEL_NAME),
+            patch.object(speech_app, "active_beam_size", model_config.BEAM_SIZE),
+        ):
+            ok = speech_app.load_model()
+            self.assertTrue(ok)
+            self.assertEqual(whisper_cls.call_count, 2)
+            self.assertEqual(whisper_cls.call_args_list[0].kwargs["device"], "mps")
+            self.assertEqual(whisper_cls.call_args_list[1].kwargs["device"], "cpu")
+            self.assertEqual(whisper_cls.call_args_list[1].kwargs["compute_type"], "int8")
+
+    def test_preprocess_audio_boosts_quiet_speech_without_amplifying_noise_floor(self):
+        # Quiet speech-like impulsive burst (peak ~0.10, crest >= 3.0) gets gently normalized.
+        speech = np.zeros(16_000, dtype=np.float32)
+        speech[4_000:4_800] = 0.10 * np.sin(np.linspace(0, 40 * np.pi, 800))
+        speech += 0.02  # DC offset
+        processed = speech_app.preprocess_audio(speech)
+        self.assertAlmostEqual(float(np.mean(processed)), 0.0, places=3)
+        self.assertGreater(float(np.max(np.abs(processed))), 0.45)
+
+        # Steady low-level ambient hum (low crest factor ~1.41) is NOT amplified.
+        hum = (0.04 * np.sin(np.linspace(0, 120 * np.pi, 16_000))).astype(np.float32)
+        hum_out = speech_app.preprocess_audio(hum)
+        self.assertLess(float(np.max(np.abs(hum_out))), 0.06)
+
+    def test_transcribe_uses_18s_hindi_chunks_and_strips_replacement_chars(self):
+        payload, _ = tone_wav(1)
+        fake_model = MagicMock()
+        fake_model.transcribe.return_value = (
+            [SimpleNamespace(text="ब्लड प्रेशर 124/82\ufffd"), SimpleNamespace(text="दो हफ्ते बाद")],
+            None,
+        )
+        with patch.object(speech_app, "model", fake_model):
+            text = speech_app.transcribe(payload, context="visit_summary")
+
+        self.assertEqual(text, "ब्लड प्रेशर 124/82 दो हफ्ते बाद")
+        kwargs = fake_model.transcribe.call_args.kwargs
+        self.assertEqual(kwargs["chunk_length"], 18)
+        self.assertEqual(kwargs["vad_parameters"]["max_speech_duration_s"], 18.0)
+
+    def test_device_selection_honors_override_and_linux_cpu_default(self):
+        with patch.dict(os.environ, {"SPEECH_DEVICE": "cpu"}, clear=False):
+            self.assertEqual(model_config.get_device_and_compute_type(), ("cpu", "int8"))
+        with patch.dict(os.environ, {"SPEECH_DEVICE": "mps"}, clear=False):
+            self.assertEqual(model_config.get_device_and_compute_type(), ("mps", "float16"))
+        with (
+            patch.dict(os.environ, {"SPEECH_DEVICE": "auto"}, clear=False),
+            patch.object(model_config.platform, "system", return_value="Linux"),
+        ):
+            self.assertEqual(model_config.get_device_and_compute_type(), ("cpu", "int8"))
 
     def test_load_model_sets_unavailable_only_after_all_retries_fail(self):
         with (

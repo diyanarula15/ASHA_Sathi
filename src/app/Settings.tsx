@@ -3,6 +3,8 @@ import type { Beneficiary, VocabularySnapshot } from '../domain/types';
 import { selectActiveVocabulary, vocabularyScopeFor } from '../domain/vocabulary';
 import type { LocalVisitRepository } from '../services/persistence/contracts';
 import type { SpeechCapabilities } from '../services/speech/capabilities';
+import { playEarcon, setSoundCuesEnabled, useSoundCues } from '../services/speech/earcons';
+import { setHandsFreeVoiceEnabled, useHandsFreeVoice } from '../services/speech/handsFree';
 import { getLocalSpeechStatus, localCaptureSupported, refreshLocalSpeech, subscribeLocalSpeech } from '../services/speech/localStatus';
 import { EmptyState } from '../components/EmptyState';
 import { Loader } from '../components/Loader';
@@ -13,6 +15,7 @@ import { VocabularyManager } from '../features/vocabulary/VocabularyManager';
 import type { VoiceCapture } from '../features/voice/contracts';
 import { en, hi } from '../i18n';
 import { useLang } from '../i18n/locale';
+import { p0Copy } from '../i18n/p0';
 import { persistenceCopy } from '../i18n/persistence';
 import { useProfile } from './profile';
 
@@ -43,6 +46,8 @@ export function Settings({
   vocabulary, beneficiaries, repository, voice, onGrantConsent,
 }: SettingsProps) {
   const lang = useLang();
+  const soundCues = useSoundCues();
+  const handsFree = useHandsFreeVoice();
   const profile = useProfile();
   const localSpeech = useSyncExternalStore(subscribeLocalSpeech, getLocalSpeechStatus, getLocalSpeechStatus);
   const persisted = useSyncExternalStore(
@@ -109,6 +114,40 @@ export function Settings({
           {capabilities.hindiVoiceAvailable ? hi.hindiVoiceAvailable : hi.hindiVoiceUnavailable}
         </p>
         <StatusLabel>{capabilities.recognitionSupported ? hi.activeInputWithVoice : hi.activeInput}</StatusLabel>
+        <button
+          type="button"
+          className="offline-toggle"
+          role="switch"
+          aria-checked={soundCues}
+          aria-label={hi.soundCuesLabel}
+          onClick={() => {
+            const next = !soundCues;
+            setSoundCuesEnabled(next);
+            if (next) playEarcon('complete');
+          }}
+        >
+          <span>{hi.soundCuesLabel}</span>
+          <span className={soundCues ? 'switch-track is-on' : 'switch-track'} aria-hidden="true">
+            <span />
+          </span>
+          <strong>{soundCues ? hi.on : hi.off}</strong>
+        </button>
+        <p className="small muted">{hi.soundCuesHelp}</p>
+        <button
+          type="button"
+          className="offline-toggle"
+          role="switch"
+          aria-checked={handsFree}
+          aria-label={p0Copy.assistant.handsFreeLabel}
+          onClick={() => setHandsFreeVoiceEnabled(!handsFree)}
+        >
+          <span>{p0Copy.assistant.handsFreeLabel}</span>
+          <span className={handsFree ? 'switch-track is-on' : 'switch-track'} aria-hidden="true">
+            <span />
+          </span>
+          <strong>{handsFree ? hi.on : hi.off}</strong>
+        </button>
+        <p className="small muted">{p0Copy.assistant.handsFreeHelp}</p>
         {localCaptureSupported() && (
           <PrimaryButton variant="secondary" onClick={() => refreshLocalSpeech()}>
             {hi.speechRecheck}

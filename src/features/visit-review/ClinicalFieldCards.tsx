@@ -25,6 +25,8 @@ export function VisitFieldCards({ visit, onEdit, showNotes = true, notesAcknowle
   const months = visit.monthsPregnant.value;
   const date = visit.followUpDate.value;
   const edit = (field: ClinicalField) => onEdit ? () => onEdit(field) : undefined;
+  const hasFindingEvidence = (findings?: readonly { evidence: readonly string[] }[]) =>
+    Boolean(findings?.some((f) => f.evidence.length > 0));
   return (
     <div className="capture-field-list">
       <FieldCard
@@ -55,7 +57,7 @@ export function VisitFieldCards({ visit, onEdit, showNotes = true, notesAcknowle
         label={captureCopy.labels.symptoms}
         englishLabel={captureCopy.englishLabels.symptoms}
         state={visit.symptoms.state}
-        evidence={visit.symptoms.evidence}
+        evidence={hasFindingEvidence(visit.symptoms.findings) ? undefined : visit.symptoms.evidence}
         onEdit={edit('symptoms')}
       >
         <OptionalFindings field="symptoms" value={visit.symptoms} />
@@ -64,7 +66,7 @@ export function VisitFieldCards({ visit, onEdit, showNotes = true, notesAcknowle
         label={captureCopy.labels.medicinesGiven}
         englishLabel={captureCopy.englishLabels.medicinesGiven}
         state={visit.medicinesGiven.state}
-        evidence={visit.medicinesGiven.evidence}
+        evidence={hasFindingEvidence(visit.medicinesGiven.findings) ? undefined : visit.medicinesGiven.evidence}
         onEdit={edit('medicinesGiven')}
       >
         <OptionalFindings field="medicinesGiven" value={visit.medicinesGiven} />

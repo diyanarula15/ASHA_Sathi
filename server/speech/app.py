@@ -15,12 +15,14 @@ from faster_whisper import WhisperModel
 
 from model_config import (
     BEAM_SIZE,
+    CHUNK_LENGTH_SECONDS,
     MAX_TOKENS_BY_CONTEXT,
     MEDICAL_PROMPT,
     MODEL_NAME,
     PROMPTS_BY_CONTEXT,
     get_beam_size,
     get_cpu_threads,
+    get_device_and_compute_type,
     resolve_model_source,
 )
 
@@ -51,18 +53,34 @@ def load_model() -> bool:
     model_source, revision, model_name = resolve_model_source(cache_dir)
     active_beam_size = get_beam_size(model_name)
     cpu_threads = get_cpu_threads()
+    device, compute_type = get_device_and_compute_type()
     delays = LOAD_RETRY_DELAYS
     for attempt in range(len(delays) + 1):
         try:
-            loaded = WhisperModel(
-                model_source,
-                revision=revision,
-                device="cpu",
-                compute_type="int8",
-                cpu_threads=cpu_threads,
-                num_workers=1,
-                download_root=cache_dir,
-            )
+            try:
+                loaded = WhisperModel(
+                    model_source,
+                    revision=revision,
+                    device=device,
+                    compute_type=compute_type,
+                    cpu_threads=cpu_threads,
+                    num_workers=1,
+                    download_root=cache_dir,
+                )
+            except Exception:
+                if device == "cpu":
+                    raise
+                # Automatic graceful fallback to CPU int8 if MPS initialization fails on host GPU.
+                device, compute_type = "cpu", "int8"
+                loaded = WhisperModel(
+                    model_source,
+                    revision=revision,
+                    device=device,
+                    compute_type=compute_type,
+                    cpu_threads=cpu_threads,
+                    num_workers=1,
+                    download_root=cache_dir,
+                )
             model = loaded
             active_model_name = model_name
             state = "ready"
@@ -141,8 +159,25 @@ def decode_bounded(payload: bytes) -> np.ndarray:
     return np.concatenate(pieces).astype(np.float32, copy=False) if pieces else np.empty(0, dtype=np.float32)
 
 
+def preprocess_audio(audio: np.ndarray) -> np.ndarray:
+    """Remove DC offset and gently normalize quiet speech mics without amplifying ambient noise."""
+    if len(audio) < SAMPLE_RATE // 5:
+        return audio
+    centered = audio - float(np.mean(audio))
+    peak = float(np.max(np.abs(centered), initial=0.0))
+    if peak < 0.001:
+        return centered.astype(np.float32, copy=False)
+    rms = float(np.sqrt(np.mean(centered * centered)))
+    crest = peak / max(rms, 1e-6)
+    # Speech waveforms have impulsive crest factor >= 3.0; steady low-level hum/noise stays untouched.
+    if 0.015 <= peak < 0.45 and crest >= 3.0:
+        gain = min(5.0, 0.75 / peak)
+        centered = np.clip(centered * gain, -1.0, 1.0)
+    return centered.astype(np.float32, copy=False)
+
+
 def transcribe(payload: bytes, context: str | None = None):
-    audio = decode_bounded(payload)
+    audio = preprocess_audio(decode_bounded(payload))
     if len(audio) < SAMPLE_RATE // 5 or float(np.max(np.abs(audio), initial=0)) < 0.001:
         return ""
     prompt = PROMPTS_BY_CONTEXT.get(context, MEDICAL_PROMPT)
@@ -155,13 +190,20 @@ def transcribe(payload: bytes, context: str | None = None):
         temperature=0,
         initial_prompt=prompt,
         condition_on_previous_text=False,
+        chunk_length=CHUNK_LENGTH_SECONDS,
         vad_filter=True,
-        vad_parameters={"min_speech_duration_ms": 100, "min_silence_duration_ms": 500, "speech_pad_ms": 300},
+        vad_parameters={
+            "min_speech_duration_ms": 100,
+            "min_silence_duration_ms": 500,
+            "speech_pad_ms": 300,
+            "max_speech_duration_s": float(CHUNK_LENGTH_SECONDS),
+        },
         compression_ratio_threshold=2.0,
         log_prob_threshold=-1.0,
         max_new_tokens=max_new_tokens,
     )
-    return " ".join(s.text.strip() for s in segments if s.text and s.text.strip())
+    cleaned = [s.text.replace("\ufffd", "").strip() for s in segments if s.text]
+    return " ".join(part for part in cleaned if part)
 
 
 async def _watch_disconnect(request: Request) -> None:

@@ -4,9 +4,11 @@ import { Icon } from '../../components/Icon';
 import { Loader } from '../../components/Loader';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { WireLogo } from '../../components/WireLogo';
+import { WireMicHalo, type MicHaloState } from '../../components/WireMicHalo';
 import {
   parseAssistantCommandWithTraceCore,
   resolveBeneficiaryQuery,
+  resolveDirectBeneficiaryUtterance,
   type AssistantIntent,
   type AssistantParseResult,
 } from '../../domain/assistantCore';
@@ -30,6 +32,16 @@ import { hindiOf, useLang } from '../../i18n/locale';
 import { personName } from '../../i18n/names';
 import { p0Copy } from '../../i18n/p0';
 import { failureMessage } from '../../i18n/voice';
+import type { RecordingSnapshot } from '../../services/speech/contracts';
+import { playEarcon } from '../../services/speech/earcons';
+import {
+  ASSISTANT_AUTO_LISTEN_MS,
+  ASSISTANT_CLARIFICATION_RELISTEN_MS,
+  ASSISTANT_HANDOFF_MS,
+  ASSISTANT_HANDOFF_TTS_MAX_MS,
+  setHandsFreeVoiceEnabled,
+  useHandsFreeVoice,
+} from '../../services/speech/handsFree';
 import type { PersistedSnapshot } from '../../services/persistence/contracts';
 import { selectDeliveredOpenCorrections } from '../../services/persistence/selectors';
 import type { VoiceConsent } from '../visit-workflow/contracts';
@@ -55,6 +67,8 @@ type Props = {
   currentRoute: string;
   onNavigate: (dest: 'today' | 'visits' | 'claim') => void;
   onSelectPatient: (id: string) => void;
+  /** Optional hands-free patient open callback that also queues one-shot Capture mic auto-arming. */
+  onHandsFreeSelectPatient?: (id: string) => void;
   onOpenVisitDetail: (visitId: string) => void;
   onOpenReview: () => void;
   onStartCorrection?: (visit: Visit, request: CorrectionRequest) => void;
@@ -74,6 +88,8 @@ type FollowUpAction = Readonly<{
   link: FollowUpDraftLink;
 }>;
 
+type CommandSource = 'voice' | 'typed' | 'tap';
+
 type AssistantPhase = 'idle' | 'listening' | 'processing' | 'clarification' | 'result' | 'error';
 type AssistantState = {
   phase: AssistantPhase;
@@ -88,6 +104,18 @@ type AssistantState = {
   message: string;
   spokenHindi?: string;
 };
+
+type ActiveHandoff = Readonly<{
+  beneficiary: Beneficiary;
+  reqId: number;
+  autoArmMic: boolean;
+}>;
+
+type MicMeta = Readonly<{
+  status: RecordingSnapshot['status'];
+  audioLevel: number;
+  soundDetected: boolean | null;
+}>;
 
 const IDLE_STATE: AssistantState = { phase: 'idle', message: '' };
 
@@ -112,21 +140,65 @@ export function VoiceAssistant(props: Props) {
     open, onOpen, onClose, disabled, voice, voiceConsent, onGrantConsent,
     beneficiaries, savedVisits, snapshot, today, activeClaimMonth, inVisit,
     canRequestReview, sessionGeneration, currentRoute, onNavigate,
-    onSelectPatient, onOpenVisitDetail, onOpenReview, onStartCorrection, onStartFollowUp,
-    vocabulary,
+    onSelectPatient, onHandsFreeSelectPatient, onOpenVisitDetail, onOpenReview,
+    onStartCorrection, onStartFollowUp, vocabulary,
   } = props;
   const lang = useLang();
+  const handsFree = useHandsFreeVoice();
   const voiceState = useSyncExternalStore(voice.subscribe, voice.getState, voice.getState);
   const [state, setState] = useState<AssistantState>(IDLE_STATE);
   const [typedCommand, setTypedCommand] = useState('');
   const [heardText, setHeardText] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  const [micMeta, setMicMeta] = useState<MicMeta | null>(null);
+  const [handoff, setHandoff] = useState<ActiveHandoff | null>(null);
+
   const titleRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const triggerButtonRef = useRef<HTMLButtonElement>(null);
   const speakIdRef = useRef(0);
   const guardRef = useRef({ reqId: 0, open: false, route: currentRoute, generation: sessionGeneration, active: false });
+
+  // Automation & timer refs — every timer is strictly cleared on invalidate/close/route/unmount.
+  const openedByUserRef = useRef(false);
+  const consentClickedRef = useRef(false);
+  const clarificationRelistenedRef = useRef(false);
+  const autoListenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const relistenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handoffTtsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startMicRef = useRef<() => void>(() => {});
+
+  const consentMissing = voiceConsent !== 'granted';
+  const voiceUnavailable = !voice.startAssistant
+    || (voiceState.availability !== 'available' && voiceState.availability !== 'no-consent');
+  const voiceUsable = !consentMissing && !voiceUnavailable;
+  const voiceUsableRef = useRef(voiceUsable);
+  const handsFreeRef = useRef(handsFree);
+  useEffect(() => {
+    voiceUsableRef.current = voiceUsable;
+    handsFreeRef.current = handsFree;
+  }, [voiceUsable, handsFree]);
+
+  const clearAutomationTimers = useCallback(() => {
+    if (autoListenTimerRef.current !== null) {
+      clearTimeout(autoListenTimerRef.current);
+      autoListenTimerRef.current = null;
+    }
+    if (relistenTimerRef.current !== null) {
+      clearTimeout(relistenTimerRef.current);
+      relistenTimerRef.current = null;
+    }
+    if (handoffTimerRef.current !== null) {
+      clearTimeout(handoffTimerRef.current);
+      handoffTimerRef.current = null;
+    }
+    if (handoffTtsTimerRef.current !== null) {
+      clearTimeout(handoffTtsTimerRef.current);
+      handoffTtsTimerRef.current = null;
+    }
+  }, []);
 
   const isFresh = useCallback((reqId: number, route: string, generation: number) => {
     const g = guardRef.current;
@@ -140,17 +212,23 @@ export function VoiceAssistant(props: Props) {
   }, [voice]);
 
   const invalidate = useCallback((closeAfter: boolean) => {
+    clearAutomationTimers();
     guardRef.current.reqId += 1;
     guardRef.current.active = false;
+    openedByUserRef.current = false;
+    consentClickedRef.current = false;
+    clarificationRelistenedRef.current = false;
     speakIdRef.current += 1;
     setSpeaking(false);
+    setHandoff(null);
+    setMicMeta(null);
     voice.cancelAssistant?.();
     voice.cancel();
     setState(IDLE_STATE);
     setHeardText('');
     setTypedCommand('');
     if (closeAfter) onClose();
-  }, [onClose, voice]);
+  }, [clearAutomationTimers, onClose, voice]);
 
   useEffect(() => {
     const prev = guardRef.current;
@@ -165,6 +243,18 @@ export function VoiceAssistant(props: Props) {
       triggerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
       titleRef.current?.focus();
       void preloadAssistantNluModel();
+      if (openedByUserRef.current && handsFreeRef.current && voiceUsableRef.current) {
+        openedByUserRef.current = false;
+        const reqIdAtOpen = guardRef.current.reqId;
+        autoListenTimerRef.current = setTimeout(() => {
+          autoListenTimerRef.current = null;
+          if (!guardRef.current.open || guardRef.current.active || guardRef.current.reqId !== reqIdAtOpen) return;
+          if (!handsFreeRef.current || !voiceUsableRef.current) return;
+          startMicRef.current();
+        }, ASSISTANT_AUTO_LISTEN_MS);
+      } else {
+        openedByUserRef.current = false;
+      }
     }
     if (closed || (invalidated && (wasOpen || prev.active))) invalidate(false);
     if (closed) {
@@ -175,6 +265,26 @@ export function VoiceAssistant(props: Props) {
       triggerRef.current = null;
     }
   }, [open, currentRoute, sessionGeneration, invalidate]);
+
+  // If the user explicitly clicked "Allow voice" inside the open sheet with hands-free ON, auto-start listening cleanly.
+  useEffect(() => {
+    if (!open || !consentClickedRef.current || !voiceUsable || !handsFree || guardRef.current.active) return;
+    consentClickedRef.current = false;
+    const reqIdAtGrant = guardRef.current.reqId;
+    if (autoListenTimerRef.current !== null) clearTimeout(autoListenTimerRef.current);
+    autoListenTimerRef.current = setTimeout(() => {
+      autoListenTimerRef.current = null;
+      if (!guardRef.current.open || guardRef.current.active || guardRef.current.reqId !== reqIdAtGrant) return;
+      if (!handsFreeRef.current || !voiceUsableRef.current) return;
+      startMicRef.current();
+    }, ASSISTANT_AUTO_LISTEN_MS);
+  }, [open, voiceUsable, handsFree]);
+
+  // Turning hands-free OFF immediately cancels any pending auto-handoff countdown or auto-listen.
+  useEffect(() => {
+    if (!handsFree) clearAutomationTimers();
+  }, [handsFree, clearAutomationTimers]);
+  const activeHandoff = handsFree ? handoff : null;
 
   useEffect(() => {
     if (!open) return;
@@ -206,23 +316,114 @@ export function VoiceAssistant(props: Props) {
   }, [open, invalidate]);
 
   useEffect(() => () => {
+    clearAutomationTimers();
     if (guardRef.current.active || guardRef.current.open) {
       guardRef.current.reqId += 1;
       guardRef.current.active = false;
       voice.cancelAssistant?.();
       voice.cancel();
     }
-  }, [voice]);
+  }, [clearAutomationTimers, voice]);
 
-  const speakText = useCallback((reqId: number, route: string, generation: number, text?: string) => {
-    if (!text?.trim()) return;
+  const speakText = useCallback((reqId: number, route: string, generation: number, text?: string): Promise<void> => {
+    if (!text?.trim()) return Promise.resolve();
     const speakId = ++speakIdRef.current;
     setSpeaking(true);
-    void voice.speak({ sessionId: `assistant-${reqId}`, language: 'hi-IN', text }).then(
+    return Promise.resolve(voice.speak({ sessionId: `assistant-${reqId}`, language: 'hi-IN', text })).then(
       () => { if (speakIdRef.current === speakId && isFresh(reqId, route, generation)) setSpeaking(false); },
       () => { if (speakIdRef.current === speakId && isFresh(reqId, route, generation)) setSpeaking(false); },
     );
   }, [isFresh, voice]);
+
+  const launchPatient = useCallback((id: string, autoArmMic: boolean) => {
+    invalidate(true);
+    if (autoArmMic && handsFreeRef.current && onHandsFreeSelectPatient) {
+      onHandsFreeSelectPatient(id);
+    } else {
+      onSelectPatient(id);
+    }
+  }, [invalidate, onHandsFreeSelectPatient, onSelectPatient]);
+
+  const schedulePatientHandoff = useCallback((
+    beneficiary: Beneficiary,
+    reqId: number,
+    route: string,
+    generation: number,
+    speakDone: Promise<void>,
+  ) => {
+    clearAutomationTimers();
+    if (!handsFreeRef.current || !isFresh(reqId, route, generation)) {
+      setHandoff(null);
+      return;
+    }
+    const autoArmMic = voiceUsableRef.current;
+    setHandoff({ beneficiary, reqId, autoArmMic });
+
+    let minDelayDone = false;
+    let speechReady = false;
+    let fired = false;
+
+    const tryComplete = () => {
+      if (fired || !minDelayDone || !speechReady) return;
+      fired = true;
+      if (!isFresh(reqId, route, generation) || !handsFreeRef.current) return;
+      launchPatient(beneficiary.id, autoArmMic);
+    };
+
+    handoffTimerRef.current = setTimeout(() => {
+      handoffTimerRef.current = null;
+      minDelayDone = true;
+      tryComplete();
+    }, ASSISTANT_HANDOFF_MS);
+
+    handoffTtsTimerRef.current = setTimeout(() => {
+      handoffTtsTimerRef.current = null;
+      speechReady = true;
+      tryComplete();
+    }, ASSISTANT_HANDOFF_TTS_MAX_MS);
+
+    void speakDone.finally(() => {
+      if (handoffTtsTimerRef.current !== null) {
+        clearTimeout(handoffTtsTimerRef.current);
+        handoffTtsTimerRef.current = null;
+      }
+      speechReady = true;
+      tryComplete();
+    });
+  }, [clearAutomationTimers, isFresh, launchPatient]);
+
+  const scheduleClarificationRelisten = useCallback((
+    reqId: number,
+    route: string,
+    generation: number,
+    source: CommandSource,
+    speakDone: Promise<void>,
+  ) => {
+    if (source !== 'voice' || !handsFreeRef.current || !voiceUsableRef.current || clarificationRelistenedRef.current) {
+      return;
+    }
+    let settled = false;
+    const armOnce = () => {
+      if (settled) return;
+      settled = true;
+      if (handoffTtsTimerRef.current !== null) {
+        clearTimeout(handoffTtsTimerRef.current);
+        handoffTtsTimerRef.current = null;
+      }
+      if (!isFresh(reqId, route, generation) || !handsFreeRef.current || !voiceUsableRef.current) return;
+      relistenTimerRef.current = setTimeout(() => {
+        relistenTimerRef.current = null;
+        if (!isFresh(reqId, route, generation) || !handsFreeRef.current || !voiceUsableRef.current || guardRef.current.active) {
+          return;
+        }
+        clarificationRelistenedRef.current = true;
+        startMicRef.current();
+      }, ASSISTANT_CLARIFICATION_RELISTEN_MS);
+    };
+
+    handoffTtsTimerRef.current = setTimeout(armOnce, ASSISTANT_HANDOFF_TTS_MAX_MS);
+    void speakDone.finally(armOnce);
+  }, [isFresh]);
 
   const getDeliveredCorrections = useCallback((): CorrectionChoice[] => {
     if (!snapshot) return [];
@@ -242,6 +443,8 @@ export function VoiceAssistant(props: Props) {
     generation: number,
   ) => {
     if (!isFresh(reqId, route, generation)) return;
+    clearAutomationTimers();
+    setHandoff(null);
     const { message, spokenHindi } = formatCorrectionDetails(choice, lang);
     setState({
       phase: 'result',
@@ -250,8 +453,8 @@ export function VoiceAssistant(props: Props) {
       message,
       spokenHindi,
     });
-    speakText(reqId, route, generation, spokenHindi);
-  }, [isFresh, lang, speakText]);
+    void speakText(reqId, route, generation, spokenHindi);
+  }, [clearAutomationTimers, isFresh, lang, speakText]);
 
   const resolveSelection = useCallback((
     kind: 'select_patient' | 'patient_memory',
@@ -261,31 +464,40 @@ export function VoiceAssistant(props: Props) {
     generation: number,
   ) => {
     if (!isFresh(reqId, route, generation)) return;
+    clearAutomationTimers();
+    clarificationRelistenedRef.current = false;
     if (kind === 'select_patient') {
       const msg = `${personName(beneficiary.name)} · ${hi.husband}: ${personName(beneficiary.husbandName)} · ${hi.house} ${beneficiary.householdLabel}`;
-      const spoken = `${beneficiary.name}, ${hindiOf(hi).house} ${beneficiary.householdLabel}।`;
+      const spoken = handsFreeRef.current
+        ? `${beneficiary.name}, ${hindiOf(hi).house} ${beneficiary.householdLabel} खोल रही हूँ।`
+        : `${beneficiary.name}, ${hindiOf(hi).house} ${beneficiary.householdLabel}।`;
       setState({ phase: 'result', pendingIntentKind: kind, matchedBeneficiary: beneficiary, message: msg, spokenHindi: spoken });
-      speakText(reqId, route, generation, spoken);
+      const speakDone = speakText(reqId, route, generation, spoken);
+      schedulePatientHandoff(beneficiary, reqId, route, generation, speakDone);
       return;
     }
+    setHandoff(null);
     const memory = selectPatientMemory(beneficiary.id, savedVisits, today);
     const formatted = formatPatientMemory(memory, lang);
     setState({
       phase: 'result', pendingIntentKind: kind, matchedBeneficiary: beneficiary,
       latestVisitId: memory.latest?.visitId ?? null, message: formatted.summary, spokenHindi: formatted.spokenHindi,
     });
-    speakText(reqId, route, generation, formatted.spokenHindi);
-  }, [isFresh, lang, savedVisits, speakText, today]);
+    void speakText(reqId, route, generation, formatted.spokenHindi);
+  }, [clearAutomationTimers, isFresh, lang, savedVisits, schedulePatientHandoff, speakText, today]);
 
   const executeIntent = useCallback((
     intent: AssistantIntent,
     reqId: number,
     route: string,
     generation: number,
+    source: CommandSource,
     capturedVocabulary?: VocabularySnapshot,
   ) => {
     const activeVocabulary = capturedVocabulary ?? vocabulary;
     if (!isFresh(reqId, route, generation)) return;
+    clearAutomationTimers();
+    setHandoff(null);
     if (intent.kind === 'cancel') { invalidate(true); return; }
     if (intent.kind === 'navigate') { invalidate(true); onNavigate(intent.destination); return; }
     if (intent.kind === 'request_review') {
@@ -298,22 +510,27 @@ export function VoiceAssistant(props: Props) {
       if (!nextBeneficiary) {
         const spoken = hindiOf(hi).allDone;
         setState({ phase: 'result', message: hi.allDone, spokenHindi: spoken });
-        speakText(reqId, route, generation, spoken);
+        void speakText(reqId, route, generation, spoken);
         return;
       }
       const msg = `${hi.nextVisit}: ${personName(nextBeneficiary.name)} · ${hi.husband}: ${personName(nextBeneficiary.husbandName)} · ${hi.house} ${nextBeneficiary.householdLabel}`;
-      const spoken = `${hindiOf(hi).nextVisit} ${nextBeneficiary.name}, ${hindiOf(hi).house} ${nextBeneficiary.householdLabel}।`;
+      const spoken = handsFreeRef.current
+        ? `${hindiOf(hi).nextVisit} ${nextBeneficiary.name}, ${hindiOf(hi).house} ${nextBeneficiary.householdLabel} खोल रही हूँ।`
+        : `${hindiOf(hi).nextVisit} ${nextBeneficiary.name}, ${hindiOf(hi).house} ${nextBeneficiary.householdLabel}।`;
       setState({ phase: 'result', pendingIntentKind: 'select_patient', matchedBeneficiary: nextBeneficiary, message: msg, spokenHindi: spoken });
-      speakText(reqId, route, generation, spoken);
+      const speakDone = speakText(reqId, route, generation, spoken);
+      schedulePatientHandoff(nextBeneficiary, reqId, route, generation, speakDone);
       return;
     }
     if (intent.kind === 'select_patient' || intent.kind === 'patient_memory') {
       const match = resolveBeneficiaryQuery(intent.query, beneficiaries, activeVocabulary);
       if (match.status === 'unique') { resolveSelection(intent.kind, match.beneficiary, reqId, route, generation); return; }
       if (match.status === 'ambiguous') {
+        clarificationRelistenedRef.current = false;
         const spoken = hindiOf(p0Copy).assistant.clarificationPrompt;
         setState({ phase: 'clarification', pendingIntentKind: intent.kind, matches: match.matches, message: p0Copy.assistant.clarificationPrompt, spokenHindi: spoken });
-        speakText(reqId, route, generation, spoken);
+        const speakDone = speakText(reqId, route, generation, spoken);
+        scheduleClarificationRelisten(reqId, route, generation, source, speakDone);
         return;
       }
       setState({ phase: 'error', message: p0Copy.assistant.unknownCommand });
@@ -328,7 +545,7 @@ export function VoiceAssistant(props: Props) {
       if (choices.length === 0) {
         const spoken = hindiOf(p0Copy).assistant.noCorrectionTasks;
         setState({ phase: 'result', message: p0Copy.assistant.noCorrectionTasks, spokenHindi: spoken });
-        speakText(reqId, route, generation, spoken);
+        void speakText(reqId, route, generation, spoken);
         return;
       }
       if (choices.length === 1) {
@@ -346,7 +563,7 @@ export function VoiceAssistant(props: Props) {
       ).join(' और ');
       const spoken = `ANM से ${numberToHindiWords(choices.length)} सुधार अनुरोध आए हैं: ${namesHindi}।`;
       setState({ phase: 'result', correctionChoices: choices, message: msg, spokenHindi: spoken });
-      speakText(reqId, route, generation, spoken);
+      void speakText(reqId, route, generation, spoken);
       return;
     }
     if (intent.kind === 'open_correction') {
@@ -360,13 +577,14 @@ export function VoiceAssistant(props: Props) {
         if (choices.length === 0) {
           const spoken = hindiOf(p0Copy).assistant.noCorrectionTasks;
           setState({ phase: 'result', message: p0Copy.assistant.noCorrectionTasks, spokenHindi: spoken });
-          speakText(reqId, route, generation, spoken);
+          void speakText(reqId, route, generation, spoken);
           return;
         }
         if (choices.length === 1) {
           resolveCorrectionChoice(choices[0]!, reqId, route, generation);
           return;
         }
+        clarificationRelistenedRef.current = false;
         const spoken = hindiOf(p0Copy).assistant.clarificationPrompt;
         setState({
           phase: 'clarification',
@@ -376,7 +594,8 @@ export function VoiceAssistant(props: Props) {
           message: p0Copy.assistant.clarificationPrompt,
           spokenHindi: spoken,
         });
-        speakText(reqId, route, generation, spoken);
+        const speakDone = speakText(reqId, route, generation, spoken);
+        scheduleClarificationRelisten(reqId, route, generation, source, speakDone);
         return;
       }
       const match = resolveBeneficiaryQuery(query, beneficiaries, activeVocabulary);
@@ -391,13 +610,14 @@ export function VoiceAssistant(props: Props) {
       if (matchingChoices.length === 0) {
         const spoken = hindiOf(p0Copy).assistant.noCorrectionForPatient;
         setState({ phase: 'result', message: p0Copy.assistant.noCorrectionForPatient, spokenHindi: spoken });
-        speakText(reqId, route, generation, spoken);
+        void speakText(reqId, route, generation, spoken);
         return;
       }
       if (matchingChoices.length === 1) {
         resolveCorrectionChoice(matchingChoices[0]!, reqId, route, generation);
         return;
       }
+      clarificationRelistenedRef.current = false;
       const spoken = hindiOf(p0Copy).assistant.clarificationPrompt;
       setState({
         phase: 'clarification',
@@ -407,7 +627,8 @@ export function VoiceAssistant(props: Props) {
         message: p0Copy.assistant.clarificationPrompt,
         spokenHindi: spoken,
       });
-      speakText(reqId, route, generation, spoken);
+      const speakDone = speakText(reqId, route, generation, spoken);
+      scheduleClarificationRelisten(reqId, route, generation, source, speakDone);
       return;
     }
     if (intent.kind === 'follow_up_summary') {
@@ -456,7 +677,7 @@ export function VoiceAssistant(props: Props) {
         const msg = p0Copy.assistant[emptyKey];
         const spoken = hindiOf(p0Copy).assistant[emptyKey];
         setState({ phase: 'result', message: msg, spokenHindi: spoken });
-        speakText(reqId, route, generation, spoken);
+        void speakText(reqId, route, generation, spoken);
         return;
       }
 
@@ -507,13 +728,13 @@ export function VoiceAssistant(props: Props) {
       }
 
       setState({ phase: 'result', followUpActions: actions, message: msg, spokenHindi: spoken });
-      speakText(reqId, route, generation, spoken);
+      void speakText(reqId, route, generation, spoken);
       return;
     }
     if (intent.kind === 'remaining_visits' || intent.kind === 'daily_briefing') {
       const formatted = formatDailyBriefing(selectDailyBriefing(snapshot, today), lang);
       setState({ phase: 'result', message: formatted.text, spokenHindi: formatted.spokenHindi });
-      speakText(reqId, route, generation, formatted.spokenHindi);
+      void speakText(reqId, route, generation, formatted.spokenHindi);
       return;
     }
     const formatted = formatClaimBlockers(
@@ -521,11 +742,11 @@ export function VoiceAssistant(props: Props) {
       lang,
     );
     setState({ phase: 'result', message: formatted.text, spokenHindi: formatted.spokenHindi, showOpenClaim: true });
-    speakText(reqId, route, generation, formatted.spokenHindi);
+    void speakText(reqId, route, generation, formatted.spokenHindi);
   }, [
-    activeClaimMonth, beneficiaries, canRequestReview, getDeliveredCorrections, inVisit, invalidate, isFresh,
-    lang, onNavigate, onOpenReview, resolveCorrectionChoice, resolveSelection, savedVisits, snapshot, speakText, today,
-    vocabulary,
+    activeClaimMonth, beneficiaries, canRequestReview, clearAutomationTimers, getDeliveredCorrections, inVisit,
+    invalidate, isFresh, lang, onNavigate, onOpenReview, resolveCorrectionChoice, resolveSelection, savedVisits,
+    scheduleClarificationRelisten, schedulePatientHandoff, snapshot, speakText, today, vocabulary,
   ]);
 
   const applyParsedResult = useCallback((
@@ -534,6 +755,7 @@ export function VoiceAssistant(props: Props) {
     reqId: number,
     route: string,
     generation: number,
+    source: CommandSource,
     priorClarification: {
       pendingIntentKind: 'select_patient' | 'patient_memory' | 'open_correction';
       matches: readonly Beneficiary[];
@@ -542,7 +764,7 @@ export function VoiceAssistant(props: Props) {
     activeVocabulary?: VocabularySnapshot,
   ) => {
     if (!isFresh(reqId, route, generation)) return;
-    if (parsed.kind === 'intent') { executeIntent(parsed.intent, reqId, route, generation, activeVocabulary); return; }
+    if (parsed.kind === 'intent') { executeIntent(parsed.intent, reqId, route, generation, source, activeVocabulary); return; }
     if (parsed.reason === 'unsafe') { setState({ phase: 'error', message: p0Copy.assistant.unsafeBlocked }); return; }
     if (priorClarification && parsed.reason === 'unsupported') {
       const refined = resolveBeneficiaryQuery(rawText, priorClarification.matches, activeVocabulary);
@@ -569,13 +791,41 @@ export function VoiceAssistant(props: Props) {
         }
       }
     }
+    // Direct bare-name support (e.g. "मीना देवी", "Meena", "रमेश वाली सुनीता", or a taught nickname).
+    if (!priorClarification && parsed.reason === 'unsupported') {
+      const direct = resolveDirectBeneficiaryUtterance(rawText, beneficiaries, activeVocabulary);
+      if (direct.status === 'unique') {
+        resolveSelection('select_patient', direct.beneficiary, reqId, route, generation);
+        return;
+      }
+      if (direct.status === 'ambiguous') {
+        clarificationRelistenedRef.current = false;
+        const spoken = hindiOf(p0Copy).assistant.clarificationPrompt;
+        setState({
+          phase: 'clarification',
+          pendingIntentKind: 'select_patient',
+          matches: direct.matches,
+          message: p0Copy.assistant.clarificationPrompt,
+          spokenHindi: spoken,
+        });
+        const speakDone = speakText(reqId, route, generation, spoken);
+        scheduleClarificationRelisten(reqId, route, generation, source, speakDone);
+        return;
+      }
+    }
     setState({ phase: 'error', message: p0Copy.assistant.unknownCommand });
-  }, [executeIntent, isFresh, resolveCorrectionChoice, resolveSelection]);
+  }, [
+    beneficiaries, executeIntent, isFresh, resolveCorrectionChoice, resolveSelection,
+    scheduleClarificationRelisten, speakText,
+  ]);
 
   const runCommand = useCallback((
     rawText: string,
+    source: CommandSource = 'typed',
     captured?: { reqId: number; route: string; generation: number; vocabulary?: VocabularySnapshot },
   ) => {
+    clearAutomationTimers();
+    setHandoff(null);
     const reqId = captured?.reqId ?? ++guardRef.current.reqId;
     const route = captured?.route ?? currentRoute;
     const generation = captured?.generation ?? sessionGeneration;
@@ -592,7 +842,7 @@ export function VoiceAssistant(props: Props) {
     setState((prev) => ({ ...prev, phase: 'processing', message: p0Copy.assistant.processing }));
     const trace = parseAssistantCommandWithTraceCore(rawText);
     if (!trace.nluPending) {
-      applyParsedResult(rawText, trace.result, reqId, route, generation, priorClarification, activeVocabulary);
+      applyParsedResult(rawText, trace.result, reqId, route, generation, source, priorClarification, activeVocabulary);
       return;
     }
     void preloadAssistantNluModel().then((artifact) => {
@@ -600,27 +850,16 @@ export function VoiceAssistant(props: Props) {
       const finalResult = artifact
         ? parseAssistantCommandWithTraceCore(rawText, { artifact }).result
         : trace.result;
-      applyParsedResult(rawText, finalResult, reqId, route, generation, priorClarification, activeVocabulary);
+      applyParsedResult(rawText, finalResult, reqId, route, generation, source, priorClarification, activeVocabulary);
     });
   }, [
-    applyParsedResult, currentRoute, isFresh, sessionGeneration,
+    applyParsedResult, clearAutomationTimers, currentRoute, isFresh, sessionGeneration,
     state.correctionChoices, state.matches, state.pendingIntentKind, state.phase, vocabulary,
   ]);
 
-  if (!open) {
-    return (
-      <button ref={triggerButtonRef} type="button" className="assistant-trigger" disabled={disabled} onClick={onOpen} aria-label={p0Copy.assistant.title}>
-        <Icon name="mic" size={16} />
-        <span>{p0Copy.assistant.trigger}</span>
-      </button>
-    );
-  }
-
-  const consentMissing = voiceConsent !== 'granted';
-  const voiceUnavailable = !voice.startAssistant
-    || (voiceState.availability !== 'available' && voiceState.availability !== 'no-consent');
-
-  const handleStartMic = () => {
+  const handleStartMic = useCallback(() => {
+    clearAutomationTimers();
+    setHandoff(null);
     if (consentMissing || voiceUnavailable || !voice.startAssistant) return;
     const reqId = ++guardRef.current.reqId;
     const route = currentRoute;
@@ -628,6 +867,7 @@ export function VoiceAssistant(props: Props) {
     const capturedVocabulary = vocabulary ? freezeClone(vocabulary) : undefined;
     guardRef.current.active = true;
     setHeardText('');
+    setMicMeta({ status: 'connecting', audioLevel: 0, soundDetected: null });
     setState((prev) => ({
       phase: 'listening',
       pendingIntentKind: prev.phase === 'clarification' ? prev.pendingIntentKind : undefined,
@@ -639,38 +879,106 @@ export function VoiceAssistant(props: Props) {
       consentGranted: true,
       onUpdate: (recSnap) => {
         if (!isFresh(reqId, route, generation)) return;
+        setMicMeta({
+          status: recSnap.status,
+          audioLevel: recSnap.audioLevel ?? 0,
+          soundDetected: recSnap.soundDetected,
+        });
         setHeardText([recSnap.finalText, recSnap.interimText].filter(Boolean).join(' '));
         if (recSnap.status === 'error') {
           guardRef.current.active = false;
+          setMicMeta(null);
+          playEarcon('error');
           const denied = recSnap.error?.code === 'not-allowed' || recSnap.error?.code === 'audio-capture';
           setState({ phase: 'error', message: denied ? p0Copy.assistant.voiceUnavailable : failureMessage(recSnap.error?.code) });
         } else if (recSnap.status === 'completed' && !recSnap.finalText.trim()) {
           guardRef.current.active = false;
+          setMicMeta(null);
+          playEarcon('error');
           setState({ phase: 'error', message: p0Copy.assistant.unknownCommand });
         } else if (recSnap.status === 'cancelled') {
           guardRef.current.active = false;
+          setMicMeta(null);
           setState((prev) => (prev.phase === 'listening' ? IDLE_STATE : prev));
         }
       },
       onFinal: (text) => {
         if (!isFresh(reqId, route, generation)) return;
         guardRef.current.active = false;
-        runCommand(text, { reqId, route, generation, vocabulary: capturedVocabulary });
+        setMicMeta(null);
+        playEarcon('complete');
+        runCommand(text, 'voice', { reqId, route, generation, vocabulary: capturedVocabulary });
       },
     });
-    if (!started) {
+    if (started) {
+      playEarcon('start');
+    } else {
       guardRef.current.active = false;
+      setMicMeta(null);
+      playEarcon('error');
       setState({ phase: 'error', message: p0Copy.assistant.voiceUnavailable });
     }
-  };
+  }, [clearAutomationTimers, consentMissing, currentRoute, isFresh, runCommand, sessionGeneration, vocabulary, voice, voiceUnavailable]);
+
+  useEffect(() => {
+    startMicRef.current = handleStartMic;
+  }, [handleStartMic]);
+
+  if (!open) {
+    return (
+      <button
+        ref={triggerButtonRef}
+        type="button"
+        className="assistant-trigger"
+        disabled={disabled}
+        onClick={() => {
+          openedByUserRef.current = true;
+          onOpen();
+        }}
+        aria-label={p0Copy.assistant.title}
+      >
+        <Icon name="mic" size={16} />
+        <span>{p0Copy.assistant.trigger}</span>
+      </button>
+    );
+  }
 
   const handleTypedSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (guardRef.current.active) { guardRef.current.active = false; voice.cancelAssistant?.(); }
+    clearAutomationTimers();
+    if (guardRef.current.active) { guardRef.current.active = false; voice.cancelAssistant?.(); setMicMeta(null); }
     const nextText = typedCommand;
     setTypedCommand('');
-    runCommand(nextText);
+    runCommand(nextText, 'typed');
   };
+
+  const cancelHandoffOnly = () => {
+    clearAutomationTimers();
+    setHandoff(null);
+    stopSpeech();
+  };
+
+  const haloState: MicHaloState = state.phase === 'error'
+    ? 'error'
+    : state.phase === 'processing' || (state.phase === 'listening' && micMeta?.status === 'stopping')
+      ? 'processing'
+      : activeHandoff !== null
+        ? 'completed'
+        : state.phase === 'listening' && micMeta?.status === 'connecting'
+          ? 'connecting'
+          : state.phase === 'listening'
+            ? 'listening'
+            : 'idle';
+
+  const stageCaption = state.phase === 'error'
+    ? p0Copy.assistant.startMic
+    : haloState === 'processing'
+      ? p0Copy.assistant.thinking
+      : activeHandoff !== null
+        ? personName(activeHandoff.beneficiary.name)
+        : state.phase === 'listening'
+          ? p0Copy.assistant.stopMic
+          : p0Copy.assistant.startMic;
 
   const dialog = (
     <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) invalidate(true); }}>
@@ -688,22 +996,87 @@ export function VoiceAssistant(props: Props) {
           <button type="button" className="assistant-close" onClick={() => invalidate(true)}>{p0Copy.assistant.cancel}</button>
         </div>
 
+        <div className="assistant-handsfree-bar">
+          <button
+            type="button"
+            className={`assistant-handsfree-pill${handsFree ? ' is-active' : ''}`}
+            role="switch"
+            aria-checked={handsFree}
+            aria-label={p0Copy.assistant.handsFreeLabel}
+            onClick={() => {
+              const next = !handsFree;
+              setHandsFreeVoiceEnabled(next);
+              if (!next) {
+                clearAutomationTimers();
+                setHandoff(null);
+              }
+            }}
+          >
+            <span className="assistant-handsfree-dot" aria-hidden="true" />
+            <span>{p0Copy.assistant.handsFreeLabel}</span>
+            <span className="assistant-handsfree-state">{handsFree ? p0Copy.assistant.handsFreeOn : p0Copy.assistant.handsFreeOff}</span>
+          </button>
+        </div>
+
         {consentMissing ? (
           <div className="assistant-notice">
             <p>{p0Copy.assistant.consentNeeded}</p>
-            <PrimaryButton variant="secondary" onClick={onGrantConsent}>{p0Copy.assistant.allowConsent}</PrimaryButton>
+            <PrimaryButton
+              variant="secondary"
+              onClick={() => {
+                consentClickedRef.current = true;
+                onGrantConsent();
+              }}
+            >
+              {p0Copy.assistant.allowConsent}
+            </PrimaryButton>
           </div>
         ) : voiceUnavailable ? (
           <p className="assistant-notice">{p0Copy.assistant.voiceUnavailable}</p>
         ) : null}
 
-        {state.phase === 'listening' ? (
-          <PrimaryButton onClick={() => voice.stopAssistant?.()}>{p0Copy.assistant.stopMic}</PrimaryButton>
-        ) : (
-          <PrimaryButton disabled={consentMissing || voiceUnavailable} onClick={handleStartMic}>{p0Copy.assistant.startMic}</PrimaryButton>
-        )}
+        <div className="assistant-voice-stage" data-halo-state={haloState}>
+          <div className="assistant-orb-wrap">
+            <WireMicHalo
+              size={156}
+              state={haloState}
+              audioLevel={micMeta?.audioLevel ?? 0}
+              soundDetected={micMeta?.soundDetected ?? null}
+            />
+            {state.phase === 'listening' ? (
+              <button
+                type="button"
+                className="assistant-orb-btn assistant-orb-btn--stop"
+                aria-label={p0Copy.assistant.stopMic}
+                onClick={() => {
+                  clearAutomationTimers();
+                  playEarcon('stop');
+                  voice.stopAssistant?.();
+                }}
+              >
+                <span className="assistant-orb-square" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`assistant-orb-btn${activeHandoff ? ' assistant-orb-btn--done' : ''}${state.phase === 'error' ? ' assistant-orb-btn--error' : ''}`}
+                aria-label={p0Copy.assistant.startMic}
+                disabled={consentMissing || voiceUnavailable}
+                onClick={handleStartMic}
+              >
+                {activeHandoff ? <Icon name="check" size={30} /> : <Icon name="mic" size={30} />}
+              </button>
+            )}
+          </div>
+          <p className="assistant-stage-caption">{stageCaption}</p>
+        </div>
+
         {state.phase === 'listening' && (
-          <p className="assistant-listening" role="status">{heardText || p0Copy.assistant.listening}</p>
+          <p className="assistant-listening" role="status">
+            {micMeta?.status === 'stopping'
+              ? <Loader label={p0Copy.assistant.thinking} variant="wireframe" size={20} />
+              : (heardText || p0Copy.assistant.listening)}
+          </p>
         )}
         {state.phase === 'processing' && (
           <p className="assistant-listening" role="status">
@@ -714,14 +1087,27 @@ export function VoiceAssistant(props: Props) {
         <form className="assistant-form" onSubmit={handleTypedSubmit}>
           <label htmlFor="assistant-command-input">{p0Copy.assistant.typedLabel}</label>
           <div className="assistant-input-row">
-            <input id="assistant-command-input" type="text" value={typedCommand} placeholder={p0Copy.assistant.typedPlaceholder} onChange={(event) => setTypedCommand(event.target.value)} />
+            <input
+              id="assistant-command-input"
+              type="text"
+              value={typedCommand}
+              placeholder={p0Copy.assistant.typedPlaceholder}
+              onFocus={() => clearAutomationTimers()}
+              onChange={(event) => {
+                clearAutomationTimers();
+                setTypedCommand(event.target.value);
+              }}
+            />
             <PrimaryButton type="submit" variant="secondary">{p0Copy.assistant.runCommand}</PrimaryButton>
           </div>
         </form>
 
         {(state.phase === 'clarification' || state.phase === 'result' || state.phase === 'error') && (
-          <div className={`assistant-response${state.phase === 'error' ? ' assistant-response--error' : ''}`} role={state.phase === 'error' ? 'alert' : 'status'}>
+          <div className={`assistant-response${state.phase === 'error' ? ' assistant-response--error' : ''}${activeHandoff ? ' assistant-response--handoff' : ''}`} role={state.phase === 'error' ? 'alert' : 'status'}>
             <p>{state.message}</p>
+            {state.phase === 'clarification' && handsFree && voiceUsable && (
+              <p className="small muted">{p0Copy.assistant.clarifyVoiceHint}</p>
+            )}
             {state.phase === 'clarification' && state.pendingIntentKind === 'open_correction' && state.correctionChoices && (
               <div className="assistant-matches" role="group" aria-label={p0Copy.assistant.clarificationPrompt}>
                 {state.correctionChoices.map((choice) => (
@@ -831,9 +1217,33 @@ export function VoiceAssistant(props: Props) {
               )
             )}
             {state.phase === 'result' && state.pendingIntentKind === 'select_patient' && state.matchedBeneficiary && (
-              <PrimaryButton onClick={() => { const id = state.matchedBeneficiary!.id; invalidate(true); onSelectPatient(id); }}>
-                {hi.select}
-              </PrimaryButton>
+              <>
+                {activeHandoff && (
+                  <div className="assistant-handoff-progress" data-testid="assistant-handoff-progress">
+                    <div className="assistant-handoff-track" aria-hidden="true">
+                      <span className="assistant-handoff-fill" />
+                    </div>
+                    <p className="small muted">
+                      {activeHandoff.autoArmMic ? p0Copy.assistant.handoffOpening : p0Copy.assistant.handoffOpeningNoMic}
+                    </p>
+                  </div>
+                )}
+                <div className="assistant-handoff-actions">
+                  <PrimaryButton
+                    onClick={() => {
+                      const id = state.matchedBeneficiary!.id;
+                      launchPatient(id, Boolean(activeHandoff?.autoArmMic));
+                    }}
+                  >
+                    {hi.select}
+                  </PrimaryButton>
+                  {activeHandoff && (
+                    <PrimaryButton variant="secondary" onClick={cancelHandoffOnly}>
+                      {p0Copy.assistant.stayHere}
+                    </PrimaryButton>
+                  )}
+                </div>
+              </>
             )}
             {state.phase === 'result' && state.pendingIntentKind === 'patient_memory' && state.latestVisitId && (
               <PrimaryButton variant="secondary" onClick={() => { const id = state.latestVisitId!; invalidate(true); onOpenVisitDetail(id); }}>
@@ -845,10 +1255,10 @@ export function VoiceAssistant(props: Props) {
                 {hi.claim}
               </PrimaryButton>
             )}
-            {state.spokenHindi && (
+            {state.spokenHindi && !activeHandoff && (
               <PrimaryButton
                 variant="secondary"
-                onClick={() => (speaking ? stopSpeech() : speakText(++guardRef.current.reqId, currentRoute, sessionGeneration, state.spokenHindi))}
+                onClick={() => (speaking ? stopSpeech() : void speakText(++guardRef.current.reqId, currentRoute, sessionGeneration, state.spokenHindi))}
               >
                 {speaking ? p0Copy.memory.stopListening : confirmationHi.replay}
               </PrimaryButton>
@@ -862,7 +1272,7 @@ export function VoiceAssistant(props: Props) {
             <ul>
               {p0Copy.assistant.examples.slice(0, 2).map((example) => (
                 <li key={example}>
-                  <button type="button" className="capture-chip" onClick={() => runCommand(example)}>
+                  <button type="button" className="capture-chip" onClick={() => runCommand(example, 'tap')}>
                     {example}
                   </button>
                 </li>
@@ -871,7 +1281,7 @@ export function VoiceAssistant(props: Props) {
             {p0Copy.assistant.examples.length > 2 && <details className="information-disclosure">
               <summary>{lang === 'hi' ? 'और उदाहरण देखें' : 'More examples'}</summary>
               <ul>{p0Copy.assistant.examples.slice(2).map((example) => (
-                <li key={example}><button type="button" className="capture-chip" onClick={() => runCommand(example)}>{example}</button></li>
+                <li key={example}><button type="button" className="capture-chip" onClick={() => runCommand(example, 'tap')}>{example}</button></li>
               ))}</ul>
             </details>}
           </div>

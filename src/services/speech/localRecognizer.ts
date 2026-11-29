@@ -140,7 +140,11 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
       s.source.connect(analyser);
       void context.resume().catch(() => undefined);
       const samples = new Float32Array(analyser.fftSize);
-      const silenceMs = s.options.context === 'visit_summary' ? 5_000 : RECOGNITION_LIMITS.silenceMs;
+      const silenceMs = s.options.context === 'visit_summary'
+        ? 5_000
+        : s.options.context === 'assistant'
+          ? 1_800
+          : RECOGNITION_LIMITS.silenceMs;
       let noiseFloor: number | null = null;
       s.meter = setInterval(() => {
         if (active !== s || s.snapshot.status !== 'listening') return;

@@ -22,12 +22,74 @@ const englishSmall = 'zero one two three four five six seven eight nine ten elev
 const englishTens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 englishSmall.forEach((word, value) => register(word, value));
 englishTens.forEach((word, value) => { if (word) register(word, value * 10); });
-for (const [word, value] of [['वन', 1], ['टू', 2], ['थ्री', 3], ['फोर', 4], ['फाइव', 5], ['सिक्स', 6], ['सेवन', 7], ['एट', 8], ['नाइन', 9], ['टेन', 10]] as const) {
-  register(word, value);
+const DEVANAGARI_ENGLISH_NUMBERS: Readonly<Record<string, string>> = Object.freeze({
+  जीरो: 'zero',
+  वन: 'one',
+  टू: 'two',
+  थ्री: 'three',
+  फोर: 'four',
+  फाइव: 'five',
+  सिक्स: 'six',
+  सेवन: 'seven',
+  सेवेन: 'seven',
+  एट: 'eight',
+  एइट: 'eight',
+  नाइन: 'nine',
+  टेन: 'ten',
+  इलेवन: 'eleven',
+  इलेवेन: 'eleven',
+  ट्वेल्व: 'twelve',
+  ट्वेलव: 'twelve',
+  थर्टीन: 'thirteen',
+  फोर्टीन: 'fourteen',
+  फिफ्टीन: 'fifteen',
+  सिक्सटीन: 'sixteen',
+  सेवंटीन: 'seventeen',
+  सेवेंटीन: 'seventeen',
+  एटीन: 'eighteen',
+  एटटीन: 'eighteen',
+  नाइंटीन: 'nineteen',
+  नाइनटीन: 'nineteen',
+  ट्वेंटी: 'twenty',
+  ट्वेन्टी: 'twenty',
+  थर्टी: 'thirty',
+  फोर्टी: 'forty',
+  फॉर्टी: 'forty',
+  फिफ्टी: 'fifty',
+  सिक्स्टी: 'sixty',
+  सेवेंटी: 'seventy',
+  सेवंटी: 'seventy',
+  एटी: 'eighty',
+  एट्टी: 'eighty',
+  नाइंटी: 'ninety',
+  नाइन्टी: 'ninety',
+  हंड्रेड: 'hundred',
+  हंड्रड: 'hundred',
+  हन्ड्रेड: 'hundred',
+  हंडरेड: 'hundred',
+  एंड: 'and',
+  एण्ड: 'and',
+});
+const DEVANAGARI_TO_ENGLISH = new Map<string, string>(
+  Object.entries(DEVANAGARI_ENGLISH_NUMBERS).map(([k, v]) => [normalizeText(k), v]),
+);
+for (const [deva, eng] of DEVANAGARI_TO_ENGLISH.entries()) {
+  const smallVal = englishSmall.indexOf(eng);
+  if (smallVal >= 0) {
+    register(deva, smallVal);
+    continue;
+  }
+  const tensVal = englishTens.indexOf(eng);
+  if (tensVal >= 2) register(deva, tensVal * 10);
+}
+
+function canonicalEnglishWord(token: string): string {
+  return DEVANAGARI_TO_ENGLISH.get(token) ?? token;
 }
 
 function englishNumber(tokens: readonly string[], allowBareHundred = false): number | null {
-  const words = tokens.filter((token, index) => token !== '-' || !tokens[index - 1]?.match(/^[a-z]+$/) || !tokens[index + 1]?.match(/^[a-z]+$/));
+  const mapped = tokens.map(canonicalEnglishWord);
+  const words = mapped.filter((token, index) => token !== '-' || !mapped[index - 1]?.match(/^[a-z]+$/) || !mapped[index + 1]?.match(/^[a-z]+$/));
   const belowHundred = (parts: readonly string[]): number | null => {
     if (parts.length === 1) {
       const small = englishSmall.indexOf(parts[0]!);
@@ -92,7 +154,7 @@ function belowThousand(tokens: readonly string[]): number | null {
 export function parseBPNumber(input: string): NumberParseResult {
   const exact = parseNumber(input);
   if (exact.status !== 'unrecognized') return exact;
-  const words = normalizeText(input).split(' ');
+  const words = normalizeText(input).split(' ').map(canonicalEnglishWord);
   const bareHundred = englishNumber(words, true);
   if (bareHundred !== null) return { status: 'parsed', value: bareHundred };
   const hundreds = words[0] === 'one' ? 100 : words[0] === 'two' ? 200 : null;

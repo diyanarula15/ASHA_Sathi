@@ -16,6 +16,8 @@ import {
   type FollowUpTaskStatus,
 } from '../../domain/followUpPlanner';
 import { formatDateReadback, numberToHindiWords } from '../../domain/language/numberToWords';
+import { normalizeText } from '../../domain/language/normalize';
+import { foldHinglishPhonetic } from '../../domain/nlu/transliterate';
 import { BeneficiaryCard } from '../../components/BeneficiaryCard';
 import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
@@ -24,7 +26,7 @@ import { WireframeAccent } from '../../components/WireframeAccent';
 import { formatDate, hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
 import { hindiOf, useLang } from '../../i18n/locale';
-import { personName } from '../../i18n/names';
+import { latinName, personName } from '../../i18n/names';
 import { p0Copy } from '../../i18n/p0';
 import { persistenceCopy } from '../../i18n/persistence';
 import type { PersistedSnapshot } from '../../services/persistence/contracts';
@@ -96,6 +98,30 @@ function formatFollowUpScheduleSpokenHindi(summary: FollowUpSummary): string {
   return `फॉलो-अप सूची में ${parts.join(', ')} हैं।`;
 }
 
+function matchesBeneficiaryQuery(beneficiary: Beneficiary, rawQuery: string): boolean {
+  const normalized = normalizeText(rawQuery);
+  if (!normalized) return true;
+  const terms = normalized.split(/\s+/).filter(Boolean);
+  const haystackRaw = normalizeText([
+    beneficiary.name,
+    latinName(beneficiary.name),
+    beneficiary.husbandName,
+    latinName(beneficiary.husbandName),
+    beneficiary.householdLabel,
+    `घर ${beneficiary.householdLabel}`,
+    `house ${beneficiary.householdLabel}`,
+    beneficiary.id,
+    `anc-${beneficiary.ancStage}`,
+    `anc ${beneficiary.ancStage}`,
+  ].join(' '));
+  const haystackFolded = foldHinglishPhonetic(haystackRaw);
+  return terms.every((term) => {
+    if (haystackRaw.includes(term)) return true;
+    const folded = foldHinglishPhonetic(term);
+    return folded.length >= 2 && haystackFolded.includes(folded);
+  });
+}
+
 export function DueList({
   beneficiaries,
   savedVisits,
@@ -117,6 +143,7 @@ export function DueList({
   const lang = useLang();
   const [plannerFilter, setPlannerFilter] = useState<PlannerFilter>('all');
   const [beneficiaryFilter, setBeneficiaryFilter] = useState<BeneficiaryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [audioSource, setAudioSource] = useState<string | null>(null);
   const activeAudio = speakingBriefing ? audioSource : null;
 
@@ -179,10 +206,11 @@ export function DueList({
   );
   const latestFor = (matchingVisits: readonly Visit[]) => matchingVisits.at(-1);
   const remainingCount = Math.max(0, total - done);
+  const hasSearch = searchQuery.trim().length > 0;
   const filteredBeneficiaries = effectiveBeneficiaries.filter((beneficiary) => {
-    if (beneficiaryFilter === 'remaining') return !completedIds.has(beneficiary.id);
-    if (beneficiaryFilter === 'done') return completedIds.has(beneficiary.id);
-    return true;
+    if (beneficiaryFilter === 'remaining' && completedIds.has(beneficiary.id)) return false;
+    if (beneficiaryFilter === 'done' && !completedIds.has(beneficiary.id)) return false;
+    return matchesBeneficiaryQuery(beneficiary, searchQuery);
   });
   const showPlannerBelowPatients = !storageUnavailable && followUpTasks.length === 0;
 
@@ -349,11 +377,45 @@ export function DueList({
             {hi.filterDone} ({done})
           </button>
         </div>
+        <div className="due-search-wrap">
+          <span className="due-search-icon" aria-hidden="true">
+            <Icon name="search" size={18} />
+          </span>
+          <input
+            type="search"
+            className="due-search-input"
+            value={searchQuery}
+            placeholder={hi.searchPlaceholder}
+            aria-label={hi.searchBeneficiaries}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+          {hasSearch && (
+            <button
+              type="button"
+              className="due-search-clear"
+              aria-label={hi.clearSearch}
+              onClick={() => setSearchQuery('')}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          )}
+        </div>
       </div>
       {filteredBeneficiaries.length === 0 ? (
-        <p className="due-empty">
-          {beneficiaryFilter === 'remaining' ? hi.filterEmptyRemaining : hi.filterEmptyDone}
-        </p>
+        <div className="due-empty-box">
+          <p className="due-empty">
+            {hasSearch
+              ? hi.searchNoResults
+              : beneficiaryFilter === 'remaining'
+                ? hi.filterEmptyRemaining
+                : hi.filterEmptyDone}
+          </p>
+          {hasSearch && (
+            <button type="button" className="due-seg-btn" onClick={() => setSearchQuery('')}>
+              {hi.clearSearch}
+            </button>
+          )}
+        </div>
       ) : (
         <div className="beneficiary-list">
           {filteredBeneficiaries.map((beneficiary) => {
@@ -565,17 +627,17 @@ function BriefingDetails({
           </button>
         )}
       </div>
+      <p className="due-briefing-text">{text}</p>
       <details className="information-disclosure">
         <summary>{lang === 'hi' ? 'सभी गिनती देखें' : 'View all counts'}</summary>
-      <dl className="due-briefing-grid">
-        {metrics.map(([key, label, value]) => (
-          <div className="due-briefing-metric" key={key}>
-            <dt>{label}</dt>
-            <dd data-testid={`briefing-${key}`}>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="due-briefing-text">{text}</p>
+        <dl className="due-briefing-grid">
+          {metrics.map(([key, label, value]) => (
+            <div className="due-briefing-metric" key={key}>
+              <dt>{label}</dt>
+              <dd data-testid={`briefing-${key}`}>{value}</dd>
+            </div>
+          ))}
+        </dl>
       </details>
     </>
   );

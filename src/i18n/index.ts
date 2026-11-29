@@ -145,8 +145,15 @@ export const hi = {
   anmRolePill: 'ANM समीक्षा मोड',
   fixField: 'सुधारें',
   viewAlerts: 'देखें',
-  appearanceHeading: 'भाषा और थीम',
-  appearanceHelp: 'हिन्दी / English और लाइट या डार्क मोड चुनें।',
+  appearanceHeading: 'दिखावट',
+  appearanceHelp: 'लाइट या डार्क थीम चुनें।',
+  soundCuesLabel: 'आवाज़ के संकेत (चाइम)',
+  soundCuesHelp: 'माइक शुरू होने, रुकने और रिकॉर्ड सेव होने पर हल्की ध्वनि बजेगी।',
+  searchBeneficiaries: 'लाभार्थी खोजें',
+  searchPlaceholder: 'नाम, पति, घर या कोड खोजें…',
+  clearSearch: 'खोज साफ़ करें',
+  searchNoResults: 'इस खोज से कोई लाभार्थी नहीं मिली।',
+  openingTodayVisits: 'आज की सूची तैयार हो रही है…',
 } as const;
 
 registerCopy(hi, {
@@ -294,8 +301,15 @@ registerCopy(hi, {
   anmRolePill: 'ANM Review Mode',
   fixField: 'Fix',
   viewAlerts: 'View',
-  appearanceHeading: 'Language & theme',
-  appearanceHelp: 'Switch Hindi / English and light or dark mode.',
+  appearanceHeading: 'Appearance',
+  appearanceHelp: 'Choose light or dark theme.',
+  soundCuesLabel: 'Sound cues (chimes)',
+  soundCuesHelp: 'Play subtle chimes when the mic starts, stops, or a visit is saved.',
+  searchBeneficiaries: 'Search beneficiaries',
+  searchPlaceholder: 'Search name, husband, house, or ID…',
+  clearSearch: 'Clear search',
+  searchNoResults: 'No beneficiary matches your search.',
+  openingTodayVisits: 'Opening today’s visits…',
 });
 
 export const en = {
