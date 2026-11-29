@@ -1,4 +1,4 @@
-export type IconName = 'document' | 'home' | 'calendar' | 'visits' | 'claim' | 'settings' | 'mic' | 'back' | 'check' | 'alert' | 'network' | 'people' | 'volume' | 'stop' | 'search' | 'close';
+export type IconName = 'document' | 'home' | 'calendar' | 'visits' | 'claim' | 'settings' | 'mic' | 'back' | 'check' | 'alert' | 'network' | 'people' | 'volume' | 'stop' | 'search' | 'close' | 'share';
 
 import type { ReactNode } from 'react';
 
@@ -19,6 +19,7 @@ const paths: Record<IconName, ReactNode> = {
   stop: <rect x="6" y="6" width="12" height="12" rx="2"/>,
   search: <><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></>,
   close: <path d="M18 6 6 18M6 6l12 12"/>,
+  share: <><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></>,
 };
 
 export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {

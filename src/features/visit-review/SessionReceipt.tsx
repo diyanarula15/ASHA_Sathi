@@ -15,6 +15,7 @@ import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
 import { playEarcon } from '../../services/speech/earcons';
 import type { SyncState } from '../../services/sync';
 import type { VisitController, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
+import { ShareSummaryAction } from './ShareSummaryAction';
 import { VisitSyncStatus } from './VisitHistory';
 import '../../styles/review.css';
 
@@ -107,6 +108,7 @@ export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSyn
 
       <div className="button-stack">
         <PrimaryButton onClick={onReturn}>{reviewCopy.returnToday}</PrimaryButton>
+        <ShareSummaryAction visit={visit} beneficiary={beneficiary ?? undefined} />
         {durable && onDetails && <PrimaryButton variant="secondary" onClick={() => onDetails(visit.id)}>{persistenceCopy.openDetails}</PrimaryButton>}
       </div>
     </section>

@@ -55,3 +55,6 @@ server/speech/models/
 .idea/
 *.swp
 *.swo
+.vercel/
+.vercel
+.env*

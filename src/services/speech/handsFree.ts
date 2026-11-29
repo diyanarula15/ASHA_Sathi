@@ -12,6 +12,8 @@ export const ASSISTANT_HANDOFF_MS = 1400;
 export const ASSISTANT_HANDOFF_TTS_MAX_MS = 3200;
 /** Echo-tail buffer after landing on Capture before auto-arming the clinical-note mic. */
 export const CAPTURE_AUTO_ARM_MS = 650;
+/** Echo-tail buffer after Confirmation read-back TTS ends before auto-arming the yes/no mic. */
+export const CONFIRMATION_AUTO_ARM_MS = 550;
 
 let cachedEnabled: boolean | null = null;
 const listeners = new Set<() => void>();

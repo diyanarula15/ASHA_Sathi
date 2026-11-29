@@ -9,8 +9,13 @@ import { createVoiceCapture } from '../../src/features/voice/voiceCapture';
 import { createBeneficiaries } from '../../src/fixtures/beneficiaries';
 import { fixedClock } from '../../src/fixtures/clock';
 import { hi } from '../../src/i18n';
+import { captureCopy } from '../../src/i18n/capture';
+import { confirmationHi } from '../../src/i18n/confirmation';
 import { setLang } from '../../src/i18n/locale';
 import { p0Copy } from '../../src/i18n/p0';
+import { persistenceCopy } from '../../src/i18n/persistence';
+import { reviewCopy } from '../../src/i18n/review';
+import { formatVisitHandoffSummary } from '../../src/features/visit-review/visitSummaryShare';
 import { createLocalVisitRepository } from '../../src/services/persistence/localRepository';
 import type { LiveRecognizer, RecordingSnapshot, SpeechSynthesisProvider } from '../../src/services/speech/contracts';
 import {
@@ -19,6 +24,7 @@ import {
   ASSISTANT_HANDOFF_MS,
   ASSISTANT_HANDOFF_TTS_MAX_MS,
   CAPTURE_AUTO_ARM_MS,
+  CONFIRMATION_AUTO_ARM_MS,
   isHandsFreeVoiceEnabled,
   setHandsFreeVoiceEnabled,
 } from '../../src/services/speech/handsFree';
@@ -367,5 +373,268 @@ describe('Hands-Free Voice-to-Visit Automation', () => {
     // At max TTS ceiling (3.2s), proceeds cleanly without deadlocking!
     await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_TTS_MAX_MS); });
     expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P04');
+  });
+
+  it('completes the hands-free confirmation loop across all 3 required fields without speaker-to-mic feedback', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice({ speakMode: 'manual' });
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    // Open Meena Devi (P04) and enter a full clinical note with elevated BP + headache + IFA + follow-up.
+    fireEvent.click(document.querySelector('button[data-beneficiary-id="P04"]')!);
+    fireEvent.click(screen.getByText(captureCopy.manualSectionTitle));
+    fireEvent.change(screen.getByLabelText(captureCopy.transcriptLabel), {
+      target: { value: 'सात महीने, BP 148 by 96, सिर दर्द है, IFA दे दिया, एक हफ्ते बाद अगली जाँच' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: captureCopy.submit }));
+      await Promise.resolve();
+    });
+
+    // Proceed from ExtractedReview into ConfirmationScreen (BP prompt).
+    fireEvent.click(screen.getByRole('button', { name: captureCopy.continue }));
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.bp })).toBeVisible();
+
+    // While TTS is still speaking, mic MUST NOT auto-arm and banner MUST NOT appear (zero speaker-to-mic feedback).
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 400); });
+    expect(h.startedContexts).toEqual([]);
+    expect(screen.queryByTestId('confirmation-autoarm')).not.toBeInTheDocument();
+
+    // Once TTS finishes cleanly, echo-tail banner appears and mic auto-arms after CONFIRMATION_AUTO_ARM_MS.
+    await act(async () => {
+      h.resolveSpeak();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('confirmation-autoarm')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 20); });
+    expect(h.startedContexts).toEqual(['confirmation']);
+    expect(screen.queryByTestId('confirmation-autoarm')).not.toBeInTheDocument();
+
+    // Speak "हाँ" -> confirms BP and advances to Pregnancy duration (monthsPregnant).
+    await act(async () => {
+      h.emitFinal('हाँ');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.monthsPregnant })).toBeVisible();
+
+    // Resolve TTS -> wait echo-tail -> auto-arm -> speak "हाँ" -> advances to Follow-up date.
+    await act(async () => {
+      h.resolveSpeak();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('confirmation-autoarm')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 20); });
+    expect(h.startedContexts).toEqual(['confirmation', 'confirmation']);
+    await act(async () => {
+      h.emitFinal('हाँ');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.followUpDate })).toBeVisible();
+
+    // Resolve TTS -> wait echo-tail -> auto-arm -> speak "हाँ" -> advances to Optional Review.
+    await act(async () => {
+      h.resolveSpeak();
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 20); });
+    expect(h.startedContexts).toEqual(['confirmation', 'confirmation', 'confirmation']);
+    await act(async () => {
+      h.emitFinal('हाँ');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: reviewCopy.optionalHeading })).toBeVisible();
+  });
+
+  it('guards confirmation auto-arm against ambiguous speech loops, manual stop, and disabled Hands-Free', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice({ speakMode: 'manual' });
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    fireEvent.click(document.querySelector('button[data-beneficiary-id="P04"]')!);
+    fireEvent.click(screen.getByText(captureCopy.manualSectionTitle));
+    fireEvent.change(screen.getByLabelText(captureCopy.transcriptLabel), {
+      target: { value: 'सात महीने, BP 120 by 80, IFA दिया, एक हफ्ते बाद अगली जाँच' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: captureCopy.submit }));
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: captureCopy.continue }));
+
+    // 1. Ambiguous spoken answer on BP must NOT auto-confirm and must NOT re-arm infinitely.
+    await act(async () => {
+      h.resolveSpeak();
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 20); });
+    expect(h.startedContexts).toEqual(['confirmation']);
+    await act(async () => {
+      h.emitFinal('शायद पता नहीं');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.bp })).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 1000); });
+    expect(h.startedContexts).toEqual(['confirmation']);
+
+    // 2. Confirm BP manually -> advance to monthsPregnant -> cancel auto-arm via Stop button.
+    fireEvent.click(screen.getByRole('button', { name: confirmationHi.correct }));
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.monthsPregnant })).toBeVisible();
+    await act(async () => {
+      h.resolveSpeak();
+      await Promise.resolve();
+    });
+    const banner = screen.getByTestId('confirmation-autoarm');
+    fireEvent.click(within(banner).getByRole('button', { name: confirmationHi.handsFreeStop }));
+    expect(screen.queryByTestId('confirmation-autoarm')).not.toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 600); });
+    expect(h.startedContexts).toEqual(['confirmation']);
+
+    // 3. Disable Hands-Free -> confirm monthsPregnant -> followUpDate must NOT auto-arm after TTS finishes.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      setHandsFreeVoiceEnabled(false);
+    });
+    fireEvent.click(screen.getByRole('button', { name: confirmationHi.correct }));
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.followUpDate })).toBeVisible();
+    await act(async () => {
+      h.resolveSpeak();
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 600); });
+    expect(h.startedContexts).toEqual(['confirmation']);
+    expect(screen.queryByTestId('confirmation-autoarm')).not.toBeInTheDocument();
+  });
+
+  it('formats and shares/copies structured visit handoff summary on SessionReceipt and VisitHistory (flagged + fallback + EN)', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    // Complete a flagged high-BP visit for Meena Devi (P04) to reach SessionReceipt.
+    fireEvent.click(document.querySelector('button[data-beneficiary-id="P04"]')!);
+    fireEvent.click(screen.getByText(captureCopy.manualSectionTitle));
+    fireEvent.change(screen.getByLabelText(captureCopy.transcriptLabel), {
+      target: { value: 'सात महीने, BP 148 by 96, सिर दर्द है, IFA दे दिया, एक हफ्ते बाद अगली जाँच' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: captureCopy.submit }));
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: captureCopy.continue }));
+    fireEvent.click(screen.getByRole('button', { name: confirmationHi.correct }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.click(screen.getByRole('button', { name: confirmationHi.correct }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.click(screen.getByRole('button', { name: confirmationHi.correct }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    fireEvent.click(screen.getByRole('button', { name: reviewCopy.continue }));
+
+    // Acknowledge all 4 FinalReview checkboxes and save.
+    for (const checkbox of screen.getAllByRole('checkbox')) {
+      fireEvent.click(checkbox);
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: persistenceCopy.save }));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: persistenceCopy.saved })).toBeVisible();
+
+    // Flagged visit uses elevated ANM share label.
+    const shareButton = screen.getByRole('button', { name: reviewCopy.shareFlaggedSummary });
+    expect(shareButton).toBeVisible();
+
+    const originalShare = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    try {
+      // Case A: Clipboard copy when navigator.share is unavailable.
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+      await act(async () => {
+        fireEvent.click(shareButton);
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const copiedText = String(writeText.mock.calls[0]?.[0] ?? '');
+      expect(copiedText).toContain(reviewCopy.summaryTitle);
+      expect(copiedText).toContain('⚠️');
+      expect(copiedText).toContain('148/96 mmHg');
+      expect(copiedText).toContain('मीना देवी');
+      expect(copiedText).toContain('P04');
+      expect(copiedText).toContain('सिर दर्द');
+      expect(copiedText).toContain('IFA');
+      expect(copiedText).toContain(reviewCopy.summaryDisclaimer);
+      expect(screen.getByTestId('share-summary-feedback')).toHaveTextContent(reviewCopy.summaryCopied);
+
+      // Case B: Web Share API succeeds.
+      const shareMock = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'share', { value: shareMock, configurable: true });
+      await act(async () => {
+        fireEvent.click(shareButton);
+        await Promise.resolve();
+      });
+      expect(shareMock).toHaveBeenCalledWith({ title: reviewCopy.summaryTitle, text: copiedText });
+      expect(screen.getByTestId('share-summary-feedback')).toHaveTextContent(reviewCopy.summaryShared);
+
+      // Case C: Web Share API cancelled by user (AbortError) -> clears banner silently, no error fallback.
+      const abortErr = new Error('User cancelled');
+      abortErr.name = 'AbortError';
+      shareMock.mockRejectedValueOnce(abortErr);
+      await act(async () => {
+        fireEvent.click(shareButton);
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId('share-summary-feedback')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('share-summary-fallback')).not.toBeInTheDocument();
+
+      // Case D: Both Web Share and clipboard fail -> shows selectable <pre> fallback box.
+      Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+        configurable: true,
+      });
+      Object.defineProperty(document, 'execCommand', { value: vi.fn().mockReturnValue(false), configurable: true });
+      await act(async () => {
+        fireEvent.click(shareButton);
+        await Promise.resolve();
+      });
+      const fallback = screen.getByTestId('share-summary-fallback');
+      expect(fallback).toBeVisible();
+      expect(fallback).toHaveTextContent('148/96 mmHg');
+
+      // Case E: Also available inside VisitDetail (opened from SessionReceipt -> openDetails).
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      fireEvent.click(screen.getByRole('button', { name: persistenceCopy.openDetails }));
+      expect(screen.getByRole('heading', { name: persistenceCopy.details })).toBeVisible();
+      const detailShareBtn = screen.getByRole('button', { name: reviewCopy.shareFlaggedSummary });
+      await act(async () => {
+        fireEvent.click(detailShareBtn);
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('share-summary-feedback')).toHaveTextContent(reviewCopy.summaryCopied);
+
+      // Case F: English formatting works cleanly when language is switched to 'en'.
+      const savedVisit = h.repository.getSnapshot()?.savedVisits[0];
+      expect(savedVisit).toBeDefined();
+      const beneficiary = createBeneficiaries(fixedClock).find((b) => b.id === 'P04');
+      setLang('en');
+      const enSummary = formatVisitHandoffSummary(savedVisit!, beneficiary, 'en');
+      expect(enSummary).toContain(reviewCopy.summaryTitle);
+      expect(enSummary).toContain(`⚠️ ${reviewCopy.summaryFlagHeader}:`);
+      expect(enSummary).toContain('Meena Devi');
+      expect(enSummary).toContain('148/96 mmHg');
+      expect(enSummary).toContain('Status:');
+      expect(enSummary).toContain(reviewCopy.summaryDisclaimer);
+    } finally {
+      if (originalShare) Object.defineProperty(navigator, 'share', originalShare);
+      else Reflect.deleteProperty(navigator, 'share');
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (originalExecCommand) Object.defineProperty(document, 'execCommand', originalExecCommand);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
   });
 });

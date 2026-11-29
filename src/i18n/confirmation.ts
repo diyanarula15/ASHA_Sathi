@@ -63,6 +63,8 @@ export const confirmationHi = {
   readbackRequired: 'इसे जाँचने के बाद अगली स्क्रीन पर पुष्टि करें।',
   inputMode: 'लिखकर सुधार',
   keypadMode: 'अंकों से सुधार',
+  handsFreeArming: 'माइक शुरू हो रहा है — “हाँ” या “नहीं” बोलें',
+  handsFreeStop: 'रुकें',
 } as const;
 
 registerCopy(confirmationHi, {
@@ -128,4 +130,6 @@ registerCopy(confirmationHi, {
   readbackRequired: 'After checking, confirm on the next screen.',
   inputMode: 'Correct by typing',
   keypadMode: 'Correct with number pad',
+  handsFreeArming: 'Starting mic — say “Yes” or “No”',
+  handsFreeStop: 'Stop',
 });

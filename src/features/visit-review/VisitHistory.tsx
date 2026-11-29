@@ -23,6 +23,7 @@ import {
 } from '../../services/persistence/selectors';
 import type { SyncState } from '../../services/sync';
 import { VisitFieldCards } from './ClinicalFieldCards';
+import { ShareSummaryAction } from './ShareSummaryAction';
 import '../../styles/review.css';
 import '../../styles/history.css';
 
@@ -130,6 +131,7 @@ export function VisitHistory({ repositorySnapshot, detailId, onSelect, initialMo
       <VisitFieldCards visit={selected} notesAcknowledged />
       {selected.flags.map((flag) => <ReviewFlag key={flag.code} flag={flag} />)}
       {selected.flags.length > 0 && <p className="small muted">{reviewCopy.flagNote}</p>}
+      <ShareSummaryAction visit={selected} beneficiary={beneficiary} />
       {priorHistory.length > 0 && (
         <details className="history-revision-details">
           <summary>{p1Copy.history.priorRevisionsSummary(priorHistory.length)}</summary>

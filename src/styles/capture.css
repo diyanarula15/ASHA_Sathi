@@ -186,8 +186,9 @@
 }
 .capture-evidence { margin-top: 0; }
 .capture-evidence summary {
+  min-width: 48px;
   min-height: 44px;
-  padding: 0;
+  padding: 0 6px 0 0;
   display: inline-flex;
   align-items: center;
   cursor: pointer;
