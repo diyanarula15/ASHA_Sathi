@@ -26,7 +26,7 @@ describe('Phase 1 shell and patient context', () => {
     expect(within(patient('P05')).getByText(/महेश/)).toBeInTheDocument();
     await user.click(patient('P05'));
     expect(screen.getByText('रिकॉर्डिंग आपकी अनुमति से होगी।')).toBeVisible();
-    expect(screen.getByText('स्थानीय पहचान में आवाज़ इस ऐप के सर्वर को भेजी जाती है; ब्राउज़र फ़ॉलबैक में उसकी आवाज़ सेवा को भेजी जा सकती है।')).toBeVisible();
+    expect(screen.getByText('आवाज़ स्थानीय सर्वर (या ब्राउज़र फ़ॉलबैक) पर केवल पाठ बनाने के लिए प्रोसेस होती है।')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'अनुमति दें' }));
     expect(screen.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P05');
     expect(screen.getByTestId('working-draft')).toHaveTextContent('महेश');

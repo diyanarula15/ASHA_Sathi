@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PatientMemoryCard } from '../../components/PatientMemoryCard';
+import { WireLogo } from '../../components/WireLogo';
+import { WireframeAccent } from '../../components/WireframeAccent';
 import { compareConfirmedVisits, selectPatientMemory } from '../../domain/patientMemory';
 import type { CorrectionField, Visit } from '../../domain/types';
 import { formatDate, hi } from '../../i18n';
@@ -386,10 +388,23 @@ export function AnmDashboard({ repository, snapshot, onReturn, onReset }: AnmDas
   }
 
   return <section className="review-screen anm-dashboard" aria-labelledby="anm-list-title">
-    <header className="anm-topbar"><strong>{copy.heading}</strong><button type="button" className="anm-return" onClick={onReturn}>{copy.returnToAsha}</button></header>
+    <header className="anm-topbar">
+      <WireframeAccent variant="header-grid" />
+      <span className="anm-topbar-brand">
+        <span className="anm-topbar-logo" aria-hidden="true"><WireLogo size={28} /></span>
+        <strong>{hi.anmRolePill}</strong>
+      </span>
+      <button type="button" className="anm-return" onClick={onReturn}>{copy.returnToAsha}</button>
+    </header>
     <h1 id="anm-list-title" tabIndex={-1}>{copy.heading}</h1>
     <p className="anm-disclaimer">{copy.reviewDisclaimer}</p>
-    {remoteVisits.length === 0 && <div className="anm-empty" role="status"><strong>{copy.emptyTitle}</strong><p>{copy.emptyDescription}</p></div>}
+    {remoteVisits.length === 0 && (
+      <div className="anm-empty" role="status">
+        <div className="empty-state-wire" aria-hidden="true"><WireLogo size={54} /></div>
+        <strong>{copy.emptyTitle}</strong>
+        <p>{copy.emptyDescription}</p>
+      </div>
+    )}
     <section className="anm-queue-section" aria-labelledby="anm-flagged-title">
       <h2 id="anm-flagged-title">{copy.flaggedPending} <span className="anm-count">{flaggedPending.length}</span></h2>
       {flaggedPending.length ? flaggedPending.map((visit) => card(visit, true)) : <p className="anm-section-empty">{copy.flaggedEmpty}</p>}

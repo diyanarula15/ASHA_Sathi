@@ -278,14 +278,14 @@ describe('CorrectionScreen quick follow-up chips', () => {
 describe('MicControl model label, browser fallback tip, and alternatives', () => {
   const visitContext: ListeningContext = { kind: 'visit_summary' };
 
-  it('displays localSpeech.model when local speech is ready and hides fallback tip', async () => {
+  it('shows calm local-voice status without exposing raw model IDs on Capture and hides fallback tip', async () => {
     vi.stubGlobal('MediaRecorder', function MockRecorder() { /* supported */ });
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       value: { getUserMedia: vi.fn() },
     });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      available: true, state: 'ready', model: 'small',
+      available: true, state: 'ready', model: 'hindi-small-ct2',
     }), { status: 200 })));
 
     await act(async () => { await checkLocalSpeech(); });
@@ -295,7 +295,8 @@ describe('MicControl model label, browser fallback tip, and alternatives', () =>
     });
     render(<MicControl voice={voice} context={visitContext} label={voiceCopy.labels.start} />);
 
-    expect(screen.getByTestId('speech-engine')).toHaveTextContent('स्थानीय Whisper (small) · रिकॉर्डिंग रोकने के बाद पहचान होगी');
+    expect(screen.getByTestId('speech-engine')).toHaveTextContent(voiceCopy.localEngine);
+    expect(screen.getByTestId('speech-engine')).not.toHaveTextContent('hindi-small-ct2');
     expect(screen.queryByText(voiceCopy.browserFallbackTip)).not.toBeInTheDocument();
   });
 

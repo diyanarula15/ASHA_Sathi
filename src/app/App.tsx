@@ -22,6 +22,7 @@ import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
 import { PatientHeader } from '../components/PatientHeader';
 import { PrimaryButton } from '../components/PrimaryButton';
+import { WireLogo } from '../components/WireLogo';
 import { VoiceAssistant } from '../features/assistant/VoiceAssistant';
 import { Capture } from '../features/capture/Capture';
 import { ConfirmationScreen } from '../features/confirmation/ConfirmationScreen';
@@ -42,7 +43,6 @@ import { formatDate, hi } from '../i18n';
 import { persistenceCopy, recoveryReason } from '../i18n/persistence';
 import { personName } from '../i18n/names';
 import { Settings } from './Settings';
-import { PrefToggles } from '../components/PrefToggles';
 import { signOut, useProfile } from './profile';
 import { useLang } from '../i18n/locale';
 import { useConnectivity } from './useConnectivity';
@@ -219,6 +219,8 @@ export default function App({
 
   const goToday = () => {
     stopSpeech();
+    setAssistantOpen(false);
+    setDetailId(null);
     if (workflow.phase === 'finalized') controller.closeReceipt();
     else controller.suspend();
     setPage('today');
@@ -407,20 +409,32 @@ export default function App({
       <header className="app-header">
         <div className="brand-row">
           <div className="brand">
-            <div className="brand-text">
-              <p className="brand-name">{profile ? `${hi.hello}, ${profile.name.split(' ')[0]}` : <span lang="en">{hi.brand}</span>}</p>
-              <p className="header-meta">
-                <span>{formatDate(today)}</span>
-                <span className="network-status" data-testid="actual-network" role="status">
-                  <span className={`network-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
-                  <span className="sr-only">{hi.actualNetwork}: </span>{online ? hi.online : hi.offline}
+            <button
+              type="button"
+              className="brand-home"
+              onClick={goToday}
+              disabled={needsRecovery}
+              aria-label={hi.homeLogoLabel}
+              aria-current={page === 'today' && !inVisit ? 'page' : undefined}
+            >
+              <span className="brand-mark" aria-hidden="true">
+                <WireLogo size={34} />
+              </span>
+              <span className="brand-text">
+                <span className="brand-name">
+                  {profile ? (
+                    <>
+                      <span className="brand-greet">{hi.hello}, </span>
+                      <strong className="brand-person">{profile.name.split(' ')[0]}</strong>
+                    </>
+                  ) : (
+                    <span lang="en">{hi.brand}</span>
+                  )}
                 </span>
-                {/* Only shown when on; screen readers always hear the demo mode. */}
-                <span className={simulatedOffline ? 'header-sim' : 'sr-only'}>{simulatedOffline ? hi.simulationOn : hi.simulationOff}</span>
-              </p>
-            </div>
+              </span>
+            </button>
           </div>
-          <div className="header-actions"><PrefToggles />
+          <div className="header-actions">
           {assistantEligible && <VoiceAssistant
             open={modalOpen}
             onOpen={() => { if (!assistantDisabled) { stopSpeech(); setAssistantOpen(true); } }}
@@ -446,8 +460,19 @@ export default function App({
             onStartFollowUp={(beneficiary, task) => { setAssistantOpen(false); startFollowUpTask(beneficiary, task); }}
             vocabulary={activeVocabulary}
           />}
-          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={22} /><span className="sr-only">{hi.settings}</span></button>}</div>
+          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={20} /><span className="sr-only">{hi.settings}</span></button>}</div>
         </div>
+        <p className="header-meta">
+          <span>{formatDate(today)}</span>
+          <span className="header-meta-right">
+            <span className="network-status" data-testid="actual-network" role="status">
+              <span className={`network-dot${online ? ' is-online' : ''}`} aria-hidden="true" />
+              <span className="sr-only">{hi.actualNetwork}: </span>{online ? hi.online : hi.offline}
+            </span>
+            {/* Only shown when on; screen readers always hear the demo mode. */}
+            <span className={simulatedOffline ? 'header-sim' : 'sr-only'}>{simulatedOffline ? hi.simulationOn : hi.simulationOff}</span>
+          </span>
+        </p>
       </header>
       <main ref={mainRef} className="main-content">
         {needsRecovery ? <section className="review-screen" aria-labelledby="recovery-title">

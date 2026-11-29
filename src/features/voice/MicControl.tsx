@@ -1,7 +1,7 @@
 import { useId, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
 import { PrimaryButton } from '../../components/PrimaryButton';
-import { StatusLabel } from '../../components/StatusLabel';
 import { Icon } from '../../components/Icon';
+import { WireMicHalo, type MicHaloState } from '../../components/WireMicHalo';
 import { useLang } from '../../i18n/locale';
 import { failureMessage, voiceCopy } from '../../i18n/voice';
 import type { RecordingSnapshot } from '../../services/speech/contracts';
@@ -17,6 +17,8 @@ type Props = {
   onRecovered?: (text: string) => void;
   /** Screen-level block, e.g. while the visit is being processed. */
   disabled?: boolean;
+  /** Reflects parent workflow processing state in the wireframe animation. */
+  processing?: boolean;
   recoveryOnly?: boolean;
 };
 
@@ -45,12 +47,15 @@ function formatElapsed(elapsedMs: number): string {
 
 const HOLD_MS = 450;   // shorter presses are taps: recording continues hands-free
 const LOCK_PX = 64;    // slide this far up while holding to lock
+const EQUALIZER_BARS = [0.35, 0.55, 0.42, 0.72, 0.5, 0.88, 0.62, 0.96, 1.0, 0.92, 0.78, 0.94, 0.66, 0.82, 0.48, 0.68, 0.44, 0.34] as const;
 
-function statusText(recording: RecordingSnapshot | null, reconnecting: boolean): string {
+function statusText(recording: RecordingSnapshot | null, reconnecting: boolean, processing: boolean): string {
+  if (processing) return voiceCopy.processing;
   switch (recording?.status) {
     case 'connecting': return reconnecting ? voiceCopy.recording : voiceCopy.connecting;
     case 'listening': return voiceCopy.recording;
     case 'stopping': return voiceCopy.processing;
+    case 'completed': return voiceCopy.completedStatus;
     default: return '';
   }
 }
@@ -77,7 +82,15 @@ function buildBrowserAlternatives(recording: RecordingSnapshot | null): string[]
   return candidates;
 }
 
-export function MicControl({ voice, context, label, onRecovered, disabled = false, recoveryOnly = false }: Props) {
+export function MicControl({
+  voice,
+  context,
+  label,
+  onRecovered,
+  disabled = false,
+  processing = false,
+  recoveryOnly = false,
+}: Props) {
   useLang();
   const state: VoiceCaptureState = useSyncExternalStore(voice.subscribe, voice.getState, voice.getState);
   const localSpeech = useSyncExternalStore(subscribeLocalSpeech, getLocalSpeechStatus, getLocalSpeechStatus);
@@ -91,6 +104,19 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   const reason = state.availability === 'available' ? null : voiceCopy.unavailable[state.availability];
   const unavailable = reason !== null;
   const failed = ours && status === 'error';
+  const completed = ours && status === 'completed' && !processing;
+
+  const haloState: MicHaloState = failed
+    ? 'error'
+    : processing || status === 'stopping'
+      ? 'processing'
+      : status === 'listening' || reconnecting
+        ? 'listening'
+        : status === 'connecting'
+          ? 'connecting'
+          : completed
+            ? 'completed'
+            : 'idle';
 
   // Press-and-hold: a tap records hands-free; holding records until release unless slid up onto the lock.
   const [hold, setHold] = useState<{ y: number; at: number; dy: number; locked: boolean } | null>(null);
@@ -131,7 +157,7 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
 
   let action: ReactNode;
   if (holding) {
-    action = <span className="mic-control-button mic-control-button--held" aria-hidden="true"><Icon name="mic" size={44} /></span>;
+    action = <span className="mic-control-button mic-control-button--held" aria-hidden="true"><Icon name="mic" size={38} /></span>;
   } else if (active && recording) {
     if (status === 'connecting' && !reconnecting) {
       action = (
@@ -157,13 +183,15 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
     action = (
       <button
         type="button"
-        className="mic-control-button"
+        className={`mic-control-button${completed ? ' mic-control-button--done' : ''}${failed ? ' mic-control-button--error' : ''}`}
         aria-label={label}
         aria-describedby={unavailable ? reasonId : undefined}
         disabled={unavailable || disabled}
         onClick={() => { if (!fromPress()) voice.start(context); }}
       >
-        <Icon name="mic" size={44} />
+        {completed
+          ? <span className="mic-check-wrap" aria-hidden="true"><Icon name="check" size={36} /></span>
+          : <Icon name="mic" size={36} />}
       </button>
     );
   }
@@ -185,27 +213,46 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
   );
   if (recoveryOnly) return recovery || null;
 
-  const localLabel = localSpeech.model ? voiceCopy.localEngineWithModel(localSpeech.model) : voiceCopy.localEngine;
+  // Keep raw model IDs (e.g. hindi-small-ct2) in Settings; show calm human readiness here.
+  const usingBrowserFallback = state.recording?.provider === 'browser'
+    || (localSpeech.state === 'unavailable' && state.recording?.provider !== 'local');
   const showFallbackTip = localSpeech.state === 'unavailable'
     && state.recording?.provider !== 'local'
     && state.availability === 'available';
   const alternatives = !active && onRecovered ? buildBrowserAlternatives(recording) : [];
+  const audioLevel = recording?.audioLevel ?? 0;
+  const listeningLive = haloState === 'listening';
+  const liveAmplitude = listeningLive
+    ? (audioLevel > 0.02 ? audioLevel : recording?.soundDetected ? 0.62 : 0.16)
+    : 0;
+
+  const primaryHeadline = failed
+    ? failureMessage(recording?.error?.code, recording?.provider)
+    : (ours && status === 'completed' && context.kind === 'confirmation' && state.failures > 0
+      ? voiceCopy.confirmationRetryHint
+      : statusText(recording, reconnecting, processing));
 
   return (
-    <div className="mic-control" data-state={status}>
-      <p className="small muted" data-testid="speech-engine">
-        {state.recording?.provider === 'local' ? localLabel
-          : state.recording?.provider === 'browser' ? voiceCopy.browserEngine
-          : localSpeech.state === 'ready' ? localLabel
-          : localSpeech.state === 'loading'
-            ? (state.availability === 'unsupported' ? voiceCopy.modelLoadingNoFallback : voiceCopy.modelLoading)
-          : voiceCopy.browserEngine}
-      </p>
-      {showFallbackTip && (
-        <p className="small muted mic-control-fallback-tip">{voiceCopy.browserFallbackTip}</p>
-      )}
-      <div className="mic-control-stage" onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp} onPointerCancel={() => { if (hold && !hold.locked) voice.cancel(); if (hold) setHold(null); pressStarted.current = false; pressEndedAt.current = 0; }} onContextMenu={(event) => { if (hold) event.preventDefault(); }}>
+    <div className="mic-control" data-state={status} data-halo-state={haloState}>
+      <div
+        className="mic-control-stage"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          if (hold && !hold.locked) voice.cancel();
+          if (hold) setHold(null);
+          pressStarted.current = false;
+          pressEndedAt.current = 0;
+        }}
+        onContextMenu={(event) => { if (hold) event.preventDefault(); }}
+      >
+        <WireMicHalo
+          state={haloState}
+          audioLevel={audioLevel}
+          soundDetected={recording?.soundDetected ?? null}
+          size={236}
+        />
         {holding && <span className="mic-control-lockrail" aria-hidden="true" style={{ transform: `translateY(${hold.dy}px)` }}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 15 6-6 6 6" /></svg>
@@ -213,23 +260,62 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
         {(status === 'listening' || reconnecting) && <span className="mic-control-ring" aria-hidden="true" />}
         {action}
       </div>
-      <p className="mic-control-hint" aria-hidden={active ? undefined : 'true'}>
-        {holding ? voiceCopy.holdHint : active ? ((status === 'listening' || reconnecting) ? voiceCopy.locked : '') : unavailable ? '' : voiceCopy.tapHint}
+
+      {/* Signature 18-dot minimal voice waveform strip */}
+      <div className={`mic-equalizer mic-equalizer--${haloState}`} aria-hidden="true">
+        {EQUALIZER_BARS.map((weight, idx) => {
+          const h = listeningLive
+            ? Math.round(6 + weight * liveAmplitude * 24)
+            : haloState === 'processing' || haloState === 'connecting'
+              ? Math.round(7 + weight * 6)
+              : 6;
+          return (
+            <span
+              key={idx}
+              className="mic-equalizer-dot"
+              style={{
+                height: `${h}px`,
+                animationDelay: `${idx * 45}ms`,
+              }}
+            />
+          );
+        })}
+      </div>
+
+      {/* Primary calm status & live region */}
+      <p
+        className={`mic-control-status${failed ? ' is-error' : ''}`}
+        role="status"
+        aria-live="polite"
+      >
+        {primaryHeadline || (!unavailable ? voiceCopy.readyToListen : '')}
       </p>
-      {(status === 'listening' || reconnecting) && !holding && (
-        <button type="button" className="mic-control-alt-btn" disabled={disabled} onClick={() => voice.cancel()}>
-          {voiceCopy.cancel}
-        </button>
-      )}
+
+      <p className="mic-control-hint" aria-hidden={active ? undefined : 'true'}>
+        {holding
+          ? voiceCopy.holdHint
+          : active
+            ? ((status === 'listening' || reconnecting) ? voiceCopy.locked : '')
+            : unavailable
+              ? ''
+              : voiceCopy.tapHint}
+      </p>
 
       {(status === 'listening' || reconnecting || status === 'stopping') && recording && (
-        <p className="mic-control-elapsed">{formatElapsed(recording.elapsedMs)}</p>
+        <div className="mic-live-meta">
+          <span className="mic-control-elapsed">{formatElapsed(recording.elapsedMs)}</span>
+          {(status === 'listening' || reconnecting) && recording.soundDetected !== null && (
+            <span className={`mic-sound-pill${recording.soundDetected ? ' is-active' : ''}`}>
+              {recording.soundDetected ? voiceCopy.soundOn : voiceCopy.soundOff}
+            </span>
+          )}
+        </div>
       )}
 
-      {(status === 'listening' || reconnecting) && recording && recording.soundDetected !== null && (
-        <StatusLabel tone={recording.soundDetected ? 'teal' : 'neutral'}>
-          {recording.soundDetected ? voiceCopy.soundOn : voiceCopy.soundOff}
-        </StatusLabel>
+      {(status === 'listening' || reconnecting) && !holding && (
+        <button type="button" className="mic-control-cancel-link" disabled={disabled} onClick={() => voice.cancel()}>
+          {voiceCopy.cancel}
+        </button>
       )}
 
       {(status === 'listening' || reconnecting || status === 'stopping') && recording && (
@@ -246,15 +332,6 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
           )}
         </p>
       )}
-
-      {/* The only live region: final status messages, never interim words. */}
-      <p className="mic-control-status" role="status" aria-live="polite">
-        {failed
-          ? failureMessage(recording?.error?.code, recording?.provider)
-          : (ours && status === 'completed' && context.kind === 'confirmation' && state.failures > 0
-            ? voiceCopy.confirmationRetryHint
-            : statusText(recording, reconnecting))}
-      </p>
 
       {reason !== null && !active && (!failed || failureMessage(recording?.error?.code, recording?.provider) !== reason) && (
         <p id={reasonId} className="mic-control-reason">{reason}</p>
@@ -283,6 +360,18 @@ export function MicControl({ voice, context, label, onRecovered, disabled = fals
 
       {ours && state.failures >= 2 && (
         <p className="mic-control-emphasis">{voiceCopy.manualEmphasis}</p>
+      )}
+
+      {/* Quiet non-technical voice-mode note (raw model IDs stay in Settings). */}
+      <p className="mic-engine-caption" data-testid="speech-engine">
+        {state.recording?.provider === 'local' || localSpeech.state === 'ready'
+          ? voiceCopy.localEngine
+          : localSpeech.state === 'loading'
+            ? (state.availability === 'unsupported' ? voiceCopy.modelLoadingNoFallback : voiceCopy.modelLoading)
+            : voiceCopy.browserEngine}
+      </p>
+      {usingBrowserFallback && showFallbackTip && (
+        <p className="small muted mic-control-fallback-tip">{voiceCopy.browserFallbackTip}</p>
       )}
     </div>
   );

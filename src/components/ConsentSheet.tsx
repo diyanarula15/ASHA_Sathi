@@ -2,6 +2,7 @@ import { en, hi } from '../i18n';
 import { captureCopy } from '../i18n/capture';
 import { Icon } from './Icon';
 import { PrimaryButton } from './PrimaryButton';
+import { WireframeAccent } from './WireframeAccent';
 
 export function ConsentSheet({
   onAllow,
@@ -14,7 +15,10 @@ export function ConsentSheet({
 }) {
   return (
     <section className="consent-sheet">
-      <div className="feature-icon"><Icon name="mic" size={32} /></div>
+      <div className="consent-mark">
+        <WireframeAccent variant="care-medallion" />
+        <div className="feature-icon"><Icon name="mic" size={30} /></div>
+      </div>
       <h1 tabIndex={-1}>{hi.consentTitle}</h1>
       <p className="english" lang="en">{en.consent}</p>
       <div className="disclosure">

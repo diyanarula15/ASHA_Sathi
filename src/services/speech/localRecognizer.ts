@@ -82,7 +82,7 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
     if (active !== s) return;
     active = null;
     release(s);
-    s.snapshot = { ...s.snapshot, elapsedMs: Date.now() - s.started, soundDetected: null, ...patch };
+    s.snapshot = { ...s.snapshot, elapsedMs: Date.now() - s.started, soundDetected: null, audioLevel: 0, ...patch };
     s.update(s.snapshot);
   }
   function fail(s: Session, code: RecognitionErrorCode) {
@@ -96,7 +96,7 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
     s.timers.forEach(clearTimeout); s.timers.length = 0;
     stopTracks(s);
     clearInterval(s.meter);
-    emit(s, { status: 'stopping', soundDetected: null });
+    emit(s, { status: 'stopping', soundDetected: null, audioLevel: 0 });
     if (active !== s) return;
     if (!s.bytes) { fail(s, 'no-speech'); return; }
     const audio = new Blob(s.chunks, { type: s.recorder?.mimeType || s.chunks[0]?.type || 'audio/webm' });
@@ -158,8 +158,12 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
         }
         const threshold = Math.min(0.03, Math.max(0.006, noiseFloor * 2.5));
         const sound = rms > threshold;
+        const level = Math.min(1, Math.max(0, (rms - noiseFloor * 0.8) / 0.08));
         if (sound) s.lastSound = Date.now();
-        if (s.snapshot.soundDetected !== sound) emit(s, { soundDetected: sound });
+        const prevLevel = s.snapshot.audioLevel ?? 0;
+        if (s.snapshot.soundDetected !== sound || Math.abs(level - prevLevel) > 0.06) {
+          emit(s, { soundDetected: sound, audioLevel: Number(level.toFixed(2)) });
+        }
         if (s.lastSound === null && Date.now() - s.started >= RECOGNITION_LIMITS.noSpeechMs) {
           diagnostic('no-speech-timeout');
           finish(s, { status: 'error', endReason: 'no-speech', error: { code: 'no-speech', recoverable: true } });

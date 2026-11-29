@@ -73,6 +73,8 @@ export type RecordingSnapshot = Readonly<{
   interimText: string
   /** null = the browser has not reported any sound/speech event in this session. */
   soundDetected: boolean | null
+  /** Optional normalized live microphone energy (0..1) from local audio monitor; never persisted. */
+  audioLevel?: number
   elapsedMs: number
   runCount: number
   endReason: RecordingEndReason | null

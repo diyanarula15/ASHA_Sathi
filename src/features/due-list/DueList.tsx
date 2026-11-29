@@ -17,8 +17,10 @@ import {
 } from '../../domain/followUpPlanner';
 import { formatDateReadback, numberToHindiWords } from '../../domain/language/numberToWords';
 import { BeneficiaryCard } from '../../components/BeneficiaryCard';
+import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { StatusLabel } from '../../components/StatusLabel';
+import { WireframeAccent } from '../../components/WireframeAccent';
 import { formatDate, hi } from '../../i18n';
 import { captureCopy } from '../../i18n/capture';
 import { hindiOf, useLang } from '../../i18n/locale';
@@ -49,6 +51,7 @@ type Props = {
 };
 
 type PlannerFilter = 'all' | FollowUpTaskStatus;
+type BeneficiaryFilter = 'all' | 'remaining' | 'done';
 
 const TASK_STATUS_TONE: Record<FollowUpTaskStatus, 'coral' | 'amber' | 'neutral' | 'teal'> = {
   overdue: 'coral',
@@ -113,6 +116,7 @@ export function DueList({
 }: Props) {
   const lang = useLang();
   const [plannerFilter, setPlannerFilter] = useState<PlannerFilter>('all');
+  const [beneficiaryFilter, setBeneficiaryFilter] = useState<BeneficiaryFilter>('all');
   const [audioSource, setAudioSource] = useState<string | null>(null);
   const activeAudio = speakingBriefing ? audioSource : null;
 
@@ -174,128 +178,16 @@ export function DueList({
     (visit) => visit.status === 'saved' && visit.beneficiaryId === beneficiary.id && visit.ancStage === beneficiary.ancStage,
   );
   const latestFor = (matchingVisits: readonly Visit[]) => matchingVisits.at(-1);
+  const remainingCount = Math.max(0, total - done);
+  const filteredBeneficiaries = effectiveBeneficiaries.filter((beneficiary) => {
+    if (beneficiaryFilter === 'remaining') return !completedIds.has(beneficiary.id);
+    if (beneficiaryFilter === 'done') return completedIds.has(beneficiary.id);
+    return true;
+  });
+  const showPlannerBelowPatients = !storageUnavailable && followUpTasks.length === 0;
 
-  return <>
-    <section className="today-hero" aria-labelledby="today-heading">
-      <h1 id="today-heading" tabIndex={-1}>{hi.todayHeading}</h1>
-      <p className="today-count"><span className="today-count-big">{done}</span><span className="today-count-total"> / {total}</span><span className="sr-only"> {hi.todayDone}</span></p>
-      <div className="today-progress" role="progressbar" aria-label={hi.todayDone} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
-        <span style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
-      </div>
-      {next
-        ? <button type="button" className="today-next" onClick={() => onSelect(next.id)}>
-            <span>{hi.nextVisit} · <b>{personName(next.name)}</b>, {hi.house} {next.householdLabel}</span>
-            <span className="today-next-go" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg></span>
-          </button>
-        : <p className="today-next">{hi.allDone}</p>}
-    </section>
-
-    {showReminder && followUpSummary && (
-      <section
-        className={`field-card due-reminder${
-          followUpSummary.overdueCount > 0 || deliveredCorrections.length > 0 ? ' due-reminder--urgent' : ''
-        }`}
-        aria-label={p0Copy.followUp.reminderTitle}
-        data-testid="follow-up-reminder"
-      >
-        <div className="due-briefing-head">
-          <h2 className="due-briefing-title">{p0Copy.followUp.reminderTitle}</h2>
-          <StatusLabel tone={followUpSummary.overdueCount > 0 || deliveredCorrections.length > 0 ? 'coral' : 'amber'}>
-            {formatReminderText(followUpSummary, deliveredCorrections.length, lang)}
-          </StatusLabel>
-        </div>
-      </section>
-    )}
-
-    {briefing && (
-      <section className="field-card due-briefing" aria-label={p0Copy.briefing.heading}>
-        {!briefing.available ? (
-          <>
-            <h2 className="due-briefing-title">{p0Copy.briefing.heading}</h2>
-            <p className="due-briefing-unavailable" role="status">{p0Copy.briefing.unavailable}</p>
-          </>
-        ) : (
-          <BriefingDetails
-            briefing={briefing}
-            lang={lang}
-            speakingBriefing={speakingBriefing && (activeAudio === null || activeAudio === 'briefing')}
-            onSpeakBriefing={onSpeakBriefing ? (text) => { setAudioSource('briefing'); onSpeakBriefing(text); } : undefined}
-            onStopBriefing={() => { setAudioSource(null); onStopBriefing?.(); }}
-          />
-        )}
-      </section>
-    )}
-
-    {deliveredCorrections.length > 0 && (
-      <section className="field-card due-corrections" aria-label={p0Copy.correction.sectionHeading}>
-        <div className="due-briefing-head">
-          <h2 className="due-briefing-title">{p0Copy.correction.sectionHeading}</h2>
-          <StatusLabel tone="coral">{deliveredCorrections.length}</StatusLabel>
-        </div>
-        <div className="due-task-list">
-          {deliveredCorrections.map(({ request, visit }) => {
-            const beneficiary = beneficiaryById.get(visit.beneficiaryId);
-            const fieldsText = request.fields.map((f) => captureCopy.labels[f]).join(', ');
-            const fieldsHindi = request.fields.map((f) => hindiOf(captureCopy).labels[f]).join(', ');
-            const audioKey = `correction:${request.id}`;
-            const isSpeakingThis = speakingBriefing && activeAudio === audioKey;
-            const spokenText = `${beneficiary?.name ?? visit.beneficiaryId}, ${hindiOf(hi).house} ${beneficiary?.householdLabel ?? ''} के ${formatDateReadback(visit.visitDate)} वाले रिकॉर्ड में ${fieldsHindi} सुधारने के लिए कहा गया है। कारण: ${request.reason}।`;
-            const isResuming = inProgressDraftId === visit.id;
-            return (
-              <article className="due-task-card due-correction-card" key={request.id} data-correction-id={request.id}>
-                <div className="due-task-head">
-                  <div>
-                    <h3 className="due-task-name">{beneficiary ? personName(beneficiary.name) : visit.beneficiaryId}</h3>
-                    <p className="due-task-meta">
-                      {beneficiary
-                        ? `${hi.husband}: ${personName(beneficiary.husbandName)} · ${hi.house} ${beneficiary.householdLabel} · `
-                        : ''}
-                      <span className="patient-code">{visit.beneficiaryId}</span>
-                    </p>
-                  </div>
-                  <StatusLabel tone="coral">ANC-{visit.ancStage} · {`r${visit.revision}`}</StatusLabel>
-                </div>
-                <p className="due-task-meta">
-                  {p0Copy.correction.encounterLabel}: <time dateTime={visit.visitDate}>{formatDate(visit.visitDate)}</time>
-                </p>
-                <p className="small"><strong>{p0Copy.correction.fieldsLabel}:</strong> {fieldsText}</p>
-                <p className="small"><strong>{p0Copy.correction.reasonLabel}:</strong> {request.reason}</p>
-                <div className="due-task-actions">
-                  {onStartCorrection && (
-                    <PrimaryButton onClick={() => onStartCorrection(visit, request)}>
-                      {isResuming ? p0Copy.correction.resumeCorrection : p0Copy.correction.startCorrection}
-                    </PrimaryButton>
-                  )}
-                  {onSpeakBriefing && (
-                    <PrimaryButton
-                      variant="secondary"
-                      onClick={() => {
-                        if (isSpeakingThis) {
-                          setAudioSource(null);
-                          onStopBriefing?.();
-                        } else {
-                          setAudioSource(audioKey);
-                          onSpeakBriefing(spokenText);
-                        }
-                      }}
-                    >
-                      {isSpeakingThis ? p0Copy.correction.stopListening : p0Copy.correction.listen}
-                    </PrimaryButton>
-                  )}
-                  {onViewVisit && (
-                    <PrimaryButton variant="secondary" onClick={() => onViewVisit(visit.id)}>
-                      {p0Copy.correction.viewSource}
-                    </PrimaryButton>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-    )}
-
-    <section className="field-card due-planner" aria-label={p0Copy.followUp.heading}>
+  const plannerSection = (
+    <section id="due-planner" className="due-planner" aria-label={p0Copy.followUp.heading}>
       {storageUnavailable || !followUpSummary ? (
         <>
           <h2 className="due-briefing-title">{p0Copy.followUp.heading}</h2>
@@ -306,8 +198,10 @@ export function DueList({
           <div className="due-planner-head">
             <h2 className="due-briefing-title">{p0Copy.followUp.heading}</h2>
             {onSpeakBriefing && (
-              <PrimaryButton
-                variant="secondary"
+              <button
+                type="button"
+                className="due-audio-pill"
+                aria-label={speakingBriefing && activeAudio === 'followup' ? p0Copy.followUp.stopListening : p0Copy.followUp.listen}
                 onClick={() => {
                   const isSpeakingSchedule = speakingBriefing && activeAudio === 'followup';
                   if (isSpeakingSchedule) {
@@ -319,8 +213,9 @@ export function DueList({
                   }
                 }}
               >
-                {speakingBriefing && activeAudio === 'followup' ? p0Copy.followUp.stopListening : p0Copy.followUp.listen}
-              </PrimaryButton>
+                <Icon name={speakingBriefing && activeAudio === 'followup' ? 'stop' : 'volume'} size={16} />
+                <span aria-hidden="true">{speakingBriefing && activeAudio === 'followup' ? hi.stopShort : hi.listenShort}</span>
+              </button>
             )}
           </div>
           <p className="due-briefing-text">{formatFollowUpBriefing(followUpSummary, lang)}</p>
@@ -422,27 +317,210 @@ export function DueList({
         </>
       )}
     </section>
+  );
 
-    <p className="list-title">{hi.todayHelp}</p>
-    <div className="beneficiary-list">
-      {effectiveBeneficiaries.map((beneficiary) => {
-        const matchingVisits = visitsFor(beneficiary);
-        const latestVisit = latestFor(matchingVisits);
-        const completed = completedIds.has(beneficiary.id);
-        const latestVerified = latestVisit?.verificationStatus === 'verified';
-        const syncStatus = completed && (!latestVerified || (latestVisit && latestVisit.syncStatus !== 'synced'))
-          ? latestVisit?.syncStatus
-          : undefined;
-        return <BeneficiaryCard
-          key={beneficiary.id}
-          beneficiary={beneficiary}
-          completed={completed}
-          verified={latestVerified}
-          syncStatus={syncStatus}
-          onSelect={onSelect}
-        />;
-      })}
-    </div>
+  const beneficiarySection = (
+    <section className="due-list-section" aria-label={hi.todayHeading}>
+      <div className="due-list-head">
+        <p className="list-title">{hi.todayHelp}</p>
+        <div className="due-seg-filter" role="group" aria-label={hi.todayHeading}>
+          <button
+            type="button"
+            className="due-seg-btn"
+            aria-pressed={beneficiaryFilter === 'all'}
+            onClick={() => setBeneficiaryFilter('all')}
+          >
+            {hi.filterAll} ({total})
+          </button>
+          <button
+            type="button"
+            className="due-seg-btn"
+            aria-pressed={beneficiaryFilter === 'remaining'}
+            onClick={() => setBeneficiaryFilter('remaining')}
+          >
+            {hi.remaining} ({remainingCount})
+          </button>
+          <button
+            type="button"
+            className="due-seg-btn"
+            aria-pressed={beneficiaryFilter === 'done'}
+            onClick={() => setBeneficiaryFilter('done')}
+          >
+            {hi.filterDone} ({done})
+          </button>
+        </div>
+      </div>
+      {filteredBeneficiaries.length === 0 ? (
+        <p className="due-empty">
+          {beneficiaryFilter === 'remaining' ? hi.filterEmptyRemaining : hi.filterEmptyDone}
+        </p>
+      ) : (
+        <div className="beneficiary-list">
+          {filteredBeneficiaries.map((beneficiary) => {
+            const matchingVisits = visitsFor(beneficiary);
+            const latestVisit = latestFor(matchingVisits);
+            const completed = completedIds.has(beneficiary.id);
+            const latestVerified = latestVisit?.verificationStatus === 'verified';
+            const syncStatus = completed && (!latestVerified || (latestVisit && latestVisit.syncStatus !== 'synced'))
+              ? latestVisit?.syncStatus
+              : undefined;
+            return <BeneficiaryCard
+              key={beneficiary.id}
+              beneficiary={beneficiary}
+              completed={completed}
+              verified={latestVerified}
+              syncStatus={syncStatus}
+              onSelect={onSelect}
+            />;
+          })}
+        </div>
+      )}
+    </section>
+  );
+
+  return <>
+    <section className="today-hero" aria-labelledby="today-heading">
+      <WireframeAccent variant="geodesic-corner" />
+      <div className="today-hero-top">
+        <h1 id="today-heading" tabIndex={-1}>{hi.todayHeading}</h1>
+        <p className="today-count"><span className="today-count-big">{done}</span><span className="today-count-total"> / {total}</span><span className="sr-only"> {hi.todayDone}</span></p>
+      </div>
+      <div className="today-progress" role="progressbar" aria-label={hi.todayDone} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
+        <span style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+      </div>
+      {next
+        ? <button type="button" className="today-next" onClick={() => onSelect(next.id)}>
+            <span>{hi.nextVisit} · <b>{personName(next.name)}</b>, {hi.house} {next.householdLabel}</span>
+            <span className="today-next-go" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg></span>
+          </button>
+        : <p className="today-next">{hi.allDone}</p>}
+    </section>
+
+    {showReminder && followUpSummary && (
+      <section
+        className={`field-card due-reminder${
+          followUpSummary.overdueCount > 0 || deliveredCorrections.length > 0 ? ' due-reminder--urgent' : ''
+        }`}
+        aria-label={p0Copy.followUp.reminderTitle}
+        data-testid="follow-up-reminder"
+      >
+        <div className="due-briefing-head">
+          <h2 className="due-briefing-title">{p0Copy.followUp.reminderTitle}</h2>
+          <button
+            type="button"
+            className="due-reminder-jump"
+            onClick={() => {
+              const targetId = deliveredCorrections.length > 0 ? 'due-corrections' : 'due-planner';
+              document.getElementById(targetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+            }}
+          >
+            <StatusLabel tone={followUpSummary.overdueCount > 0 || deliveredCorrections.length > 0 ? 'coral' : 'amber'}>
+              {formatReminderText(followUpSummary, deliveredCorrections.length, lang)}
+            </StatusLabel>
+          </button>
+        </div>
+      </section>
+    )}
+
+    {briefing && (
+      <section className="due-briefing" aria-label={p0Copy.briefing.heading}>
+        {!briefing.available ? (
+          <>
+            <h2 className="due-briefing-title">{p0Copy.briefing.heading}</h2>
+            <p className="due-briefing-unavailable" role="status">{p0Copy.briefing.unavailable}</p>
+          </>
+        ) : (
+          <BriefingDetails
+            briefing={briefing}
+            lang={lang}
+            speakingBriefing={speakingBriefing && (activeAudio === null || activeAudio === 'briefing')}
+            onSpeakBriefing={onSpeakBriefing ? (text) => { setAudioSource('briefing'); onSpeakBriefing(text); } : undefined}
+            onStopBriefing={() => { setAudioSource(null); onStopBriefing?.(); }}
+          />
+        )}
+      </section>
+    )}
+
+    {deliveredCorrections.length > 0 && (
+      <section id="due-corrections" className="field-card due-corrections" aria-label={p0Copy.correction.sectionHeading}>
+        <div className="due-briefing-head">
+          <h2 className="due-briefing-title">{p0Copy.correction.sectionHeading}</h2>
+          <StatusLabel tone="coral">{deliveredCorrections.length}</StatusLabel>
+        </div>
+        <div className="due-task-list">
+          {deliveredCorrections.map(({ request, visit }) => {
+            const beneficiary = beneficiaryById.get(visit.beneficiaryId);
+            const fieldsText = request.fields.map((f) => captureCopy.labels[f]).join(', ');
+            const fieldsHindi = request.fields.map((f) => hindiOf(captureCopy).labels[f]).join(', ');
+            const audioKey = `correction:${request.id}`;
+            const isSpeakingThis = speakingBriefing && activeAudio === audioKey;
+            const spokenText = `${beneficiary?.name ?? visit.beneficiaryId}, ${hindiOf(hi).house} ${beneficiary?.householdLabel ?? ''} के ${formatDateReadback(visit.visitDate)} वाले रिकॉर्ड में ${fieldsHindi} सुधारने के लिए कहा गया है। कारण: ${request.reason}।`;
+            const isResuming = inProgressDraftId === visit.id;
+            return (
+              <article className="due-task-card due-correction-card" key={request.id} data-correction-id={request.id}>
+                <div className="due-task-head">
+                  <div>
+                    <h3 className="due-task-name">{beneficiary ? personName(beneficiary.name) : visit.beneficiaryId}</h3>
+                    <p className="due-task-meta">
+                      {beneficiary
+                        ? `${hi.husband}: ${personName(beneficiary.husbandName)} · ${hi.house} ${beneficiary.householdLabel} · `
+                        : ''}
+                      <span className="patient-code">{visit.beneficiaryId}</span>
+                    </p>
+                  </div>
+                  <StatusLabel tone="coral">ANC-{visit.ancStage} · {`r${visit.revision}`}</StatusLabel>
+                </div>
+                <p className="due-task-meta">
+                  {p0Copy.correction.encounterLabel}: <time dateTime={visit.visitDate}>{formatDate(visit.visitDate)}</time>
+                </p>
+                <p className="small"><strong>{p0Copy.correction.fieldsLabel}:</strong> {fieldsText}</p>
+                <p className="small"><strong>{p0Copy.correction.reasonLabel}:</strong> {request.reason}</p>
+                <div className="due-task-actions">
+                  {onStartCorrection && (
+                    <PrimaryButton onClick={() => onStartCorrection(visit, request)}>
+                      {isResuming ? p0Copy.correction.resumeCorrection : p0Copy.correction.startCorrection}
+                    </PrimaryButton>
+                  )}
+                  {onSpeakBriefing && (
+                    <PrimaryButton
+                      variant="secondary"
+                      onClick={() => {
+                        if (isSpeakingThis) {
+                          setAudioSource(null);
+                          onStopBriefing?.();
+                        } else {
+                          setAudioSource(audioKey);
+                          onSpeakBriefing(spokenText);
+                        }
+                      }}
+                    >
+                      {isSpeakingThis ? p0Copy.correction.stopListening : p0Copy.correction.listen}
+                    </PrimaryButton>
+                  )}
+                  {onViewVisit && (
+                    <PrimaryButton variant="secondary" onClick={() => onViewVisit(visit.id)}>
+                      {p0Copy.correction.viewSource}
+                    </PrimaryButton>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    )}
+
+    {showPlannerBelowPatients ? (
+      <>
+        {beneficiarySection}
+        {plannerSection}
+      </>
+    ) : (
+      <>
+        {plannerSection}
+        {beneficiarySection}
+      </>
+    )}
   </>;
 }
 
@@ -471,8 +549,21 @@ function BriefingDetails({
   return (
     <>
       <div className="due-briefing-head">
-        <h2 className="due-briefing-title">{p0Copy.briefing.heading}</h2>
-        <StatusLabel>{p0Copy.briefing.demoListNote}</StatusLabel>
+        <div className="due-briefing-title-group">
+          <h2 className="due-briefing-title">{p0Copy.briefing.heading}</h2>
+          <span className="due-briefing-sub">{p0Copy.briefing.demoListNote}</span>
+        </div>
+        {onSpeakBriefing && (
+          <button
+            type="button"
+            className="due-audio-pill"
+            aria-label={speakingBriefing ? p0Copy.briefing.stopListening : p0Copy.briefing.listen}
+            onClick={() => (speakingBriefing ? onStopBriefing?.() : onSpeakBriefing(spokenHindi))}
+          >
+            <Icon name={speakingBriefing ? 'stop' : 'volume'} size={16} />
+            <span aria-hidden="true">{speakingBriefing ? hi.stopShort : hi.listenShort}</span>
+          </button>
+        )}
       </div>
       <dl className="due-briefing-grid">
         {metrics.map(([key, label, value]) => (
@@ -483,14 +574,6 @@ function BriefingDetails({
         ))}
       </dl>
       <p className="due-briefing-text">{text}</p>
-      {onSpeakBriefing && (
-        <PrimaryButton
-          variant="secondary"
-          onClick={() => (speakingBriefing ? onStopBriefing?.() : onSpeakBriefing(spokenHindi))}
-        >
-          {speakingBriefing ? p0Copy.briefing.stopListening : p0Copy.briefing.listen}
-        </PrimaryButton>
-      )}
     </>
   );
 }

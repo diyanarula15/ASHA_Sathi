@@ -225,10 +225,11 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
             os.makedirs(cache_dir)
             fake_module_file = os.path.join(tmpdir, "repo", "server", "speech", "model_config.py")
             repo_hindi_dir = os.path.join(tmpdir, "repo", "qa", "stt-engine", "hindi-small-ct2")
+            baked_dir = os.path.join(tmpdir, "baked-hindi-ct2")
 
             with (
                 patch.object(model_config, "__file__", fake_module_file),
-                patch.dict(os.environ, {"SPEECH_MODEL_DIR": ""}, clear=False),
+                patch.dict(os.environ, {"SPEECH_MODEL_DIR": "", "SPEECH_BAKED_MODEL_DIR": baked_dir}, clear=False),
             ):
                 # Fallback to pinned HF model when nothing exists locally
                 self.assertEqual(
@@ -236,7 +237,7 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
                     (model_config.MODEL_ID, model_config.MODEL_REVISION, model_config.MODEL_NAME),
                 )
 
-                # Repo fallback comes after cache_dir and before HF fallback
+                # Repo fallback comes after baked/cache dirs and before HF fallback
                 os.makedirs(repo_hindi_dir)
                 with open(os.path.join(repo_hindi_dir, "model.bin"), "wb") as f:
                     f.write(b"ct2")
@@ -245,7 +246,16 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
                     (str(Path(repo_hindi_dir).resolve()), None, "hindi-small"),
                 )
 
-                # Auto-use hindi-small-ct2 in cache_dir over repo fallback
+                # Docker-baked Hindi model overrides repo fallback when present
+                os.makedirs(baked_dir)
+                with open(os.path.join(baked_dir, "model.bin"), "wb") as f:
+                    f.write(b"ct2")
+                self.assertEqual(
+                    model_config.resolve_model_source(cache_dir),
+                    (baked_dir, None, "hindi-small"),
+                )
+
+                # Auto-use hindi-small-ct2 in cache_dir over baked and repo fallback
                 hindi_dir = os.path.join(cache_dir, "hindi-small-ct2")
                 os.makedirs(hindi_dir)
                 with open(os.path.join(hindi_dir, "model.bin"), "wb") as f:
@@ -255,14 +265,18 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
                     (hindi_dir, None, "hindi-small"),
                 )
 
-            # Custom SPEECH_MODEL_DIR overrides cache_dir and repo fallback
+            # Custom SPEECH_MODEL_DIR overrides cache_dir, baked_dir, and repo fallback
             custom_dir = os.path.join(tmpdir, "custom-ct2")
             os.makedirs(custom_dir)
             with open(os.path.join(custom_dir, "model.bin"), "wb") as f:
                 f.write(b"ct2")
             with (
                 patch.object(model_config, "__file__", fake_module_file),
-                patch.dict(os.environ, {"SPEECH_MODEL_DIR": custom_dir}, clear=False),
+                patch.dict(
+                    os.environ,
+                    {"SPEECH_MODEL_DIR": custom_dir, "SPEECH_BAKED_MODEL_DIR": baked_dir},
+                    clear=False,
+                ),
             ):
                 self.assertEqual(
                     model_config.resolve_model_source(cache_dir),

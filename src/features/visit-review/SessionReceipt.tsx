@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { ReviewFlag } from '../../components/ReviewFlag';
+import { WireframeAccent } from '../../components/WireframeAccent';
 import { isISODate } from '../../domain/date';
 import type { Visit } from '../../domain/types';
 import { formatDate, hi } from '../../i18n';
@@ -34,6 +35,10 @@ export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSyn
   const visit = durable ? currentVisit : receipt?.visit;
   const announcementSession = durable && visit ? receipt.sessionId : null;
   useEffect(() => {
+    if (!announcementSession) return;
+    navigator.vibrate?.([14, 36, 20]);
+  }, [announcementSession]);
+  useEffect(() => {
     if (!announcementSession || !synthesis) return;
     let cancelled = false;
     // Defer playback so a setup immediately cleaned up by Strict Mode cannot speak.
@@ -49,12 +54,23 @@ export function SessionReceipt({ snapshot, currentVisit, synthesis, sync, canSyn
   const followUp = visit.followUpDate.value;
   return (
     <section className="review-screen session-receipt" aria-labelledby="receipt-title">
-      {durable ? <div className="receipt-notice" role="status"><Icon name="check" /><h1 id="receipt-title" tabIndex={-1}>{persistenceCopy.saved}</h1></div>
-        : <>
+      {durable ? (
+        <div className="receipt-notice receipt-notice--wire" role="status">
+          <WireframeAccent variant="header-grid" />
+          <Icon name="check" />
+          <h1 id="receipt-title" tabIndex={-1}>{persistenceCopy.saved}</h1>
+        </div>
+      ) : (
+        <>
           <p className="eyebrow">{reviewCopy.receiptStep}</p>
           <h1 id="receipt-title" tabIndex={-1}>{reviewCopy.receiptHeading}</h1>
-          <p className="receipt-notice" role="status"><Icon name="check" /><span>{reviewCopy.sessionOnly}</span></p>
-        </>}
+          <p className="receipt-notice receipt-notice--wire" role="status">
+            <WireframeAccent variant="header-grid" />
+            <Icon name="check" />
+            <span>{reviewCopy.sessionOnly}</span>
+          </p>
+        </>
+      )}
 
       <section className="review-identity" aria-labelledby="receipt-patient-title">
         <h2 id="receipt-patient-title">{reviewCopy.patientHeading}</h2>

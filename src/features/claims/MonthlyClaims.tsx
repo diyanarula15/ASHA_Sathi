@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PrimaryButton } from '../../components/PrimaryButton';
 import { StatusLabel } from '../../components/StatusLabel';
+import { WireframeAccent } from '../../components/WireframeAccent';
 import { dateInTimeZone, systemClock, type Clock } from '../../domain/clock';
 import { selectClaimReadiness, type ClaimCategory, type ClaimReadinessReason } from '../../domain/claims';
 import { isISODate } from '../../domain/date';
@@ -96,42 +97,53 @@ export function MonthlyClaims({
   return (
     <section className="claims-page" aria-labelledby="claims-title">
       <header className="claims-header">
+        <WireframeAccent variant="geodesic-corner" />
         <h1 id="claims-title" tabIndex={-1}>{t.title}</h1>
-        <label className="claims-month-label" htmlFor="claims-month">{t.month}</label>
-        <input
-          id="claims-month"
-          type="month"
-          value={activeMonth}
-          aria-invalid={warning}
-          aria-describedby={warning ? 'claims-month-warning' : undefined}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (!MONTH_RE.test(value) || !isISODate(`${value}-01`)) {
-              setWarning(true);
-              return;
-            }
-            setLocalMonth(value);
-            onMonthChange?.(value);
-            setWarning(false);
-          }}
-        />
+        <div className="claims-month-row">
+          <label className="claims-month-label" htmlFor="claims-month">{t.month}</label>
+          <input
+            id="claims-month"
+            type="month"
+            value={activeMonth}
+            aria-invalid={warning}
+            aria-describedby={warning ? 'claims-month-warning' : undefined}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (!MONTH_RE.test(value) || !isISODate(`${value}-01`)) {
+                setWarning(true);
+                return;
+              }
+              setLocalMonth(value);
+              onMonthChange?.(value);
+              setWarning(false);
+            }}
+          />
+        </div>
         {warning && <p className="claims-warning" id="claims-month-warning" role="alert">{t.invalidMonth}</p>}
       </header>
 
       <section className="claims-summary" aria-label={t.summaryLabel}>
-        {displayed.map(([key, label, value]) => (
-          <div className="claims-total" key={key}>
-            <span>{label}</span>
-            <strong data-testid={`claim-total-${key}`}>{value}</strong>
+        <div className="claims-hero-stats">
+          <div className="claims-ready">
+            <strong data-testid="claim-total-claimReady">{totals.claimReady}</strong>
+            <span>{t.claimReady}</span>
           </div>
-        ))}
-        <div className="claims-ready">
-          <span>{t.claimReady}</span>
-          <strong data-testid="claim-total-claimReady">{totals.claimReady}</strong>
+          <div className="claims-total claims-total--hero">
+            <strong data-testid="claim-total-recorded">{totals.recorded}</strong>
+            <span>{t.recorded}</span>
+          </div>
+          <div className="claims-amount">
+            <strong data-testid="claim-total-amount">—</strong>
+            <span>{t.amount}</span>
+          </div>
         </div>
-        <div className="claims-amount">
-          <span>{t.amount}</span>
-          <strong data-testid="claim-total-amount">—</strong>
+        <div className="claims-sub-stats">
+          {displayed.slice(1).map(([key, label, value]) => (
+            <div className="claims-total" key={key}>
+              <strong data-testid={`claim-total-${key}`}>{value}</strong>
+              <span>{label}</span>
+            </div>
+          ))}
         </div>
       </section>
 
@@ -140,14 +152,24 @@ export function MonthlyClaims({
           const count = readiness.byStage[stage];
           return (
             <article className="claims-stage" key={stage} data-testid={`claim-stage-${stage}`}>
-              <h2>{t.stage(stage)}</h2>
-              <dl>
-                {displayed.map(([key, label]) => (
-                  <div key={key}><dt>{label}</dt><dd>{count[key]}</dd></div>
-                ))}
-                <div className="stage-ready"><dt>{t.claimReady}</dt><dd>{count.claimReady}</dd></div>
-                <div><dt>{t.amount}</dt><dd>—</dd></div>
-              </dl>
+              <details className="claims-stage-details">
+                <summary className="claims-stage-summary">
+                  <span className="claims-stage-name">{t.stage(stage)}</span>
+                  <span className="claims-stage-glance">
+                    <span>{count.recorded} {t.recorded}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className={count.claimReady > 0 ? 'is-ready' : undefined}>{count.claimReady} {t.claimReady}</span>
+                    <svg className="claims-stage-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                  </span>
+                </summary>
+                <dl>
+                  {displayed.map(([key, label]) => (
+                    <div key={key}><dt>{label}</dt><dd>{count[key]}</dd></div>
+                  ))}
+                  <div className="stage-ready"><dt>{t.claimReady}</dt><dd>{count.claimReady}</dd></div>
+                  <div><dt>{t.amount}</dt><dd>—</dd></div>
+                </dl>
+              </details>
             </article>
           );
         })}

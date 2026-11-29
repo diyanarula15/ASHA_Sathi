@@ -207,185 +207,196 @@ export function Capture({ snapshot, controller, voice, savedVisits, vocabulary }
   const appendMode = snapshot.appendTranscript ?? true;
   return (
     <section className="capture-workflow" aria-busy={processing}>
-      <p className="eyebrow">{captureCopy.captureStep}</p>
-      <h1 tabIndex={-1}>{captureCopy.captureHeading}</h1>
-      <p className="capture-prompt">{captureCopy.capturePrompt}</p>
-      {memory && (
-        <div className="capture-checklist-section">
-          <PatientMemoryCard
-            memory={memory}
-            compact
-            speaking={speakingMemory}
-            onSpeak={voice ? handleSpeakMemory : undefined}
-            onStopSpeak={voice ? handleStopSpeakMemory : undefined}
-          />
-        </div>
-      )}
+      <div className="capture-voice-hero">
+        <p className="eyebrow">{captureCopy.captureStep}</p>
+        <h1 tabIndex={-1}>{captureCopy.captureHeading}</h1>
+        <p className="capture-prompt">{captureCopy.capturePrompt}</p>
 
-      {canAppend && (
-        <label className="capture-append-toggle">
-          <input
-            type="checkbox"
-            checked={appendMode}
+        {canAppend && (
+          <label className="capture-append-toggle">
+            <input
+              type="checkbox"
+              checked={appendMode}
+              disabled={processing}
+              onChange={(event) => controller.setAppendTranscript?.(event.target.checked, context)}
+            />
+            <span>{hi.appendVoice}</span>
+          </label>
+        )}
+
+        {voice ? (
+          <MicControl
+            voice={voice}
+            context={{ kind: 'visit_summary' }}
+            label={voiceCopy.labels.start}
             disabled={processing}
-            onChange={(event) => controller.setAppendTranscript?.(event.target.checked, context)}
+            processing={processing}
+            onRecovered={(text) => {
+              const existing = snapshot.transcriptInput.trim();
+              const next = canAppend && appendMode && existing && !text.includes(existing) ? `${existing} ${text}` : text;
+              controller.setTranscriptInput(next, context);
+            }}
           />
-          <span>{hi.appendVoice}</span>
-        </label>
-      )}
-
-      {voice ? (
-        <MicControl
-          voice={voice}
-          context={{ kind: 'visit_summary' }}
-          label={voiceCopy.labels.start}
-          disabled={processing}
-          onRecovered={(text) => {
-            const existing = snapshot.transcriptInput.trim();
-            const next = canAppend && appendMode && existing && !text.includes(existing) ? `${existing} ${text}` : text;
-            controller.setTranscriptInput(next, context);
-          }}
-        />
-      ) : (
-        <div className="microphone-foundation">
-          <button
-            type="button"
-            className="mic-button"
-            disabled
-            aria-label={captureCopy.microphone}
-            aria-describedby="capture-mic-unavailable"
-          >
-            <Icon name="mic" size={40} />
-          </button>
-          <p id="capture-mic-unavailable">{captureCopy.liveUnavailable}</p>
-          <p className="small muted">{captureCopy.availableInputs}</p>
-        </div>
-      )}
-
-      <div className="capture-checklist-section">
-        <p className="capture-checklist-title">{captureCopy.checklistTitle}</p>
-        <ul className="capture-checklist" aria-label={captureCopy.checklistTitle}>
-          {CHECKLIST_FIELDS.map((field) => {
-            const entry = checklistEntry(field, preview, visit);
-            return (
-              <li key={field}>
-                <button
-                  type="button"
-                  className="capture-pill"
-                  data-field={field}
-                  data-state={entry.status}
-                  disabled={processing}
-                  onClick={() => {
-                    if (processing) return;
-                    if (isRequiredField(field)) {
-                      controller.editField(field, context);
-                    } else {
-                      if (quickAssistRef.current) quickAssistRef.current.open = true;
-                      quickAssistRef.current?.scrollIntoView?.({ block: 'nearest' });
-                      transcriptRef.current?.focus();
-                    }
-                  }}
-                >
-                  <span className="capture-pill-icon" aria-hidden="true">{entry.symbol}</span>
-                  <span className="capture-pill-text">
-                    <span className="capture-pill-label">{captureCopy.labels[field]}</span>
-                    <span className="capture-pill-value">{entry.detail}</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        ) : (
+          <div className="microphone-foundation">
+            <button
+              type="button"
+              className="mic-button"
+              disabled
+              aria-label={captureCopy.microphone}
+              aria-describedby="capture-mic-unavailable"
+            >
+              <Icon name="mic" size={40} />
+            </button>
+            <p id="capture-mic-unavailable">{captureCopy.liveUnavailable}</p>
+            <p className="small muted">{captureCopy.availableInputs}</p>
+          </div>
+        )}
       </div>
 
-      <details ref={quickAssistRef} className="capture-quick-assist">
-        <summary>{captureCopy.quickAddTitle}</summary>
-        <div className="capture-quick-groups">
-          {QUICK_GROUPS.map((group) => {
-            const chips = captureCopy.quickAddChips.filter((chip) => chip.group === group);
-            return (
-              <div key={group} className="capture-quick-group">
-                <p className="capture-quick-group-label">{captureCopy.quickAddGroups[group]}</p>
-                <div className="capture-quick-chips">
-                  {chips.map((chip) => {
-                    const active = transcriptInput.includes(chip.phrase);
-                    return (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        className="capture-chip"
-                        aria-pressed={active}
-                        disabled={processing}
-                        onClick={() => {
-                          if (processing) return;
-                          controller.setTranscriptInput(togglePhrase(transcriptInput, chip.phrase), context);
-                        }}
-                      >
-                        {chip.label}
-                      </button>
-                    );
-                  })}
+      <div className="capture-disclosure-stack">
+        <div className="capture-checklist-section">
+          <p className="capture-checklist-title">{captureCopy.checklistTitle}</p>
+          <ul className="capture-checklist" aria-label={captureCopy.checklistTitle}>
+            {CHECKLIST_FIELDS.map((field) => {
+              const entry = checklistEntry(field, preview, visit);
+              return (
+                <li key={field}>
+                  <button
+                    type="button"
+                    className="capture-pill"
+                    data-field={field}
+                    data-state={entry.status}
+                    disabled={processing}
+                    onClick={() => {
+                      if (processing) return;
+                      if (isRequiredField(field)) {
+                        controller.editField(field, context);
+                      } else {
+                        if (quickAssistRef.current) quickAssistRef.current.open = true;
+                        quickAssistRef.current?.scrollIntoView?.({ block: 'nearest' });
+                        transcriptRef.current?.focus();
+                      }
+                    }}
+                  >
+                    <span className="capture-pill-icon" aria-hidden="true">{entry.symbol}</span>
+                    <span className="capture-pill-text">
+                      <span className="capture-pill-label">{captureCopy.labels[field]}</span>
+                      <span className="capture-pill-value">{entry.detail}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        {memory && (
+          <div className="capture-memory-row">
+            <PatientMemoryCard
+              memory={memory}
+              compact
+              speaking={speakingMemory}
+              onSpeak={voice ? handleSpeakMemory : undefined}
+              onStopSpeak={voice ? handleStopSpeakMemory : undefined}
+            />
+          </div>
+        )}
+
+        <details ref={quickAssistRef} className="capture-quick-assist">
+          <summary>{captureCopy.quickAddTitle}</summary>
+          <div className="capture-quick-groups">
+            {QUICK_GROUPS.map((group) => {
+              const chips = captureCopy.quickAddChips.filter((chip) => chip.group === group);
+              return (
+                <div key={group} className="capture-quick-group">
+                  <p className="capture-quick-group-label">{captureCopy.quickAddGroups[group]}</p>
+                  <div className="capture-quick-chips">
+                    {chips.map((chip) => {
+                      const active = transcriptInput.includes(chip.phrase);
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          className="capture-chip"
+                          aria-pressed={active}
+                          disabled={processing}
+                          onClick={() => {
+                            if (processing) return;
+                            controller.setTranscriptInput(togglePhrase(transcriptInput, chip.phrase), context);
+                          }}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+        </details>
+
+        <div className="capture-manual-section">
+          <div className="capture-manual-head">
+            <p className="capture-checklist-title">{captureCopy.manualSectionTitle}</p>
+            <p className="capture-input-mode" role="status">
+              <span className="sr-only">{captureCopy.inputMode}: </span>
+              <StatusLabel tone={snapshot.inputMode === 'sample' ? 'amber' : 'neutral'}>
+                {inputModeLabels[snapshot.inputMode]}
+              </StatusLabel>
+            </p>
+          </div>
+
+          <form
+            className="capture-transcript-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void controller.submitTranscript(snapshot.transcriptInput, 'typed', context);
+            }}
+          >
+            <label htmlFor="visit-transcript">{captureCopy.transcriptLabel}</label>
+            <p id="visit-transcript-help" className="small muted">{captureCopy.inputHelp}</p>
+            <textarea
+              ref={transcriptRef}
+              id="visit-transcript"
+              rows={5}
+              maxLength={MAX_PARSER_TRANSCRIPT_CHARS}
+              value={snapshot.transcriptInput}
+              placeholder={captureCopy.transcriptPlaceholder}
+              aria-describedby="visit-transcript-help capture-submit-help"
+              onChange={(event) => controller.setTranscriptInput(event.target.value, context)}
+            />
+            <p id="capture-submit-help" className="small muted">{captureCopy.submitHelp}</p>
+            {error && <p className="capture-error" role="alert">{error}</p>}
+            {processing && <p className="capture-processing" role="status"><Loader label={captureCopy.processing} variant="wireframe" /></p>}
+            <PrimaryButton type="submit" disabled={processing}>{captureCopy.submit}</PrimaryButton>
+          </form>
+
+          <div className="capture-secondary-actions">
+            <PrimaryButton
+              variant="secondary"
+              disabled={processing}
+              onClick={() => { void controller.submitTranscript(PRIMARY_TRANSCRIPT, 'sample', context); }}
+            >
+              {captureCopy.sample}
+            </PrimaryButton>
+            <PrimaryButton
+              variant="secondary"
+              onClick={() => {
+                controller.setTranscriptInput(snapshot.transcriptInput, context);
+                transcriptRef.current?.focus();
+              }}
+            >
+              {captureCopy.typed}
+            </PrimaryButton>
+            <PrimaryButton variant="secondary" onClick={() => controller.editField('bp', context)}>
+              {captureCopy.oneByOne}
+            </PrimaryButton>
+          </div>
+          <p className="draft-notice">{hi.draftNotice}</p>
         </div>
-      </details>
-
-      <p className="capture-input-mode" role="status">
-        <span>{captureCopy.inputMode}: </span>
-        <StatusLabel tone={snapshot.inputMode === 'sample' ? 'amber' : 'neutral'}>
-          {inputModeLabels[snapshot.inputMode]}
-        </StatusLabel>
-      </p>
-
-      <form
-        className="capture-transcript-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void controller.submitTranscript(snapshot.transcriptInput, 'typed', context);
-        }}
-      >
-        <label htmlFor="visit-transcript">{captureCopy.transcriptLabel}</label>
-        <p id="visit-transcript-help" className="small muted">{captureCopy.inputHelp}</p>
-        <textarea
-          ref={transcriptRef}
-          id="visit-transcript"
-          rows={6}
-          maxLength={MAX_PARSER_TRANSCRIPT_CHARS}
-          value={snapshot.transcriptInput}
-          placeholder={captureCopy.transcriptPlaceholder}
-          aria-describedby="visit-transcript-help capture-submit-help"
-          onChange={(event) => controller.setTranscriptInput(event.target.value, context)}
-        />
-        <p id="capture-submit-help" className="small muted">{captureCopy.submitHelp}</p>
-        {error && <p className="capture-error" role="alert">{error}</p>}
-        {processing && <p className="capture-processing" role="status"><Loader label={captureCopy.processing} /></p>}
-        <PrimaryButton type="submit" disabled={processing}>{captureCopy.submit}</PrimaryButton>
-      </form>
-
-      <div className="capture-secondary-actions">
-        <PrimaryButton
-          variant="secondary"
-          disabled={processing}
-          onClick={() => { void controller.submitTranscript(PRIMARY_TRANSCRIPT, 'sample', context); }}
-        >
-          {captureCopy.sample}
-        </PrimaryButton>
-        <PrimaryButton
-          variant="secondary"
-          onClick={() => {
-            controller.setTranscriptInput(snapshot.transcriptInput, context);
-            transcriptRef.current?.focus();
-          }}
-        >
-          {captureCopy.typed}
-        </PrimaryButton>
-        <PrimaryButton variant="secondary" onClick={() => controller.editField('bp', context)}>
-          {captureCopy.oneByOne}
-        </PrimaryButton>
       </div>
-      <p className="draft-notice">{hi.draftNotice}</p>
     </section>
   );
 }

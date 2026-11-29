@@ -23,11 +23,23 @@ export function BeneficiaryCard({ beneficiary, completed = false, verified = fal
       ? persistenceCopy.syncFailed
       : persistenceCopy.queued;
   return <button type="button" className={`beneficiary-card${completed ? ' is-done' : ''}`} data-beneficiary-id={beneficiary.id} onClick={() => onSelect(beneficiary.id)}>
-    <span className="bc-avatar" aria-hidden="true">{completed ? <Icon name="check" size={22} /> : initial(beneficiary.name)}</span>
+    <span className="bc-avatar" aria-hidden="true">{completed ? <Icon name="check" size={20} /> : initial(beneficiary.name)}</span>
     <span className="bc-main">
-      <span className="bc-title"><strong className="bc-name">{personName(beneficiary.name)}</strong><span className="anc-pill">ANC-{beneficiary.ancStage}</span></span>
-      <span className="bc-sub">{hi.husband}: {personName(beneficiary.husbandName)} · <b className="household">{hi.house} {beneficiary.householdLabel}</b></span>
-      <span className="bc-meta"><Icon name="calendar" size={15} /><span className="sr-only">{hi.anc} · {hi.due}: {formatDate(beneficiary.dueDate)}</span><span aria-hidden="true">{shortDate(beneficiary.dueDate)}</span> · <span className="patient-code">{beneficiary.id}</span></span>
+      <span className="bc-title">
+        <span className="bc-name">{personName(beneficiary.name)}</span>
+        <span className="anc-pill">ANC-{beneficiary.ancStage}</span>
+      </span>
+      <span className="bc-sub">
+        <span className="household">{hi.house} {beneficiary.householdLabel}</span>
+        <span aria-hidden="true"> · </span>
+        <span>{hi.husband}: {personName(beneficiary.husbandName)}</span>
+      </span>
+      <span className="bc-meta">
+        <span className="sr-only">{hi.anc} · {hi.due}: {formatDate(beneficiary.dueDate)}</span>
+        <span aria-hidden="true">{shortDate(beneficiary.dueDate)}</span>
+        <span aria-hidden="true"> · </span>
+        <span className="patient-code">{beneficiary.id}</span>
+      </span>
       {(completed || verified) && <span className="bc-status">
         {completed && <StatusLabel tone="teal">{persistenceCopy.dueComplete}</StatusLabel>}
         {showSyncStatus && <StatusLabel tone={syncStatus === 'synced' ? 'teal' : syncStatus === 'failed' ? 'coral' : 'amber'}>{syncLabel}</StatusLabel>}
@@ -36,7 +48,7 @@ export function BeneficiaryCard({ beneficiary, completed = false, verified = fal
     </span>
     <span className="bc-end">
       <span className="sr-only">{completed ? persistenceCopy.newVisit : hi.select}</span>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
     </span>
   </button>;
 }

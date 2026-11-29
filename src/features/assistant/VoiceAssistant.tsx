@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { Icon } from '../../components/Icon';
+import { Loader } from '../../components/Loader';
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { WireLogo } from '../../components/WireLogo';
 import {
   parseAssistantCommandWithTraceCore,
   resolveBeneficiaryQuery,
@@ -607,6 +610,7 @@ export function VoiceAssistant(props: Props) {
   if (!open) {
     return (
       <button ref={triggerButtonRef} type="button" className="assistant-trigger" disabled={disabled} onClick={onOpen} aria-label={p0Copy.assistant.title}>
+        <Icon name="mic" size={16} />
         <span>{p0Copy.assistant.trigger}</span>
       </button>
     );
@@ -672,9 +676,14 @@ export function VoiceAssistant(props: Props) {
     <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) invalidate(true); }}>
       <div ref={dialogRef} className="draft-dialog assistant-sheet" role="dialog" aria-modal="true" aria-labelledby="assistant-title">
         <div className="assistant-header">
-          <div>
-            <h2 id="assistant-title" ref={titleRef} tabIndex={-1}>{p0Copy.assistant.title}</h2>
-            <p className="small muted">{p0Copy.assistant.subtitle}</p>
+          <div className="assistant-brand">
+            <span className="assistant-logo-wrap" aria-hidden="true">
+              <WireLogo size={32} />
+            </span>
+            <div>
+              <h2 id="assistant-title" ref={titleRef} tabIndex={-1}>{p0Copy.assistant.title}</h2>
+              <p className="small muted">{p0Copy.assistant.subtitle}</p>
+            </div>
           </div>
           <button type="button" className="assistant-close" onClick={() => invalidate(true)}>{p0Copy.assistant.cancel}</button>
         </div>
@@ -695,6 +704,11 @@ export function VoiceAssistant(props: Props) {
         )}
         {state.phase === 'listening' && (
           <p className="assistant-listening" role="status">{heardText || p0Copy.assistant.listening}</p>
+        )}
+        {state.phase === 'processing' && (
+          <p className="assistant-listening" role="status">
+            <Loader label={state.message} variant="wireframe" size={22} />
+          </p>
         )}
 
         <form className="assistant-form" onSubmit={handleTypedSubmit}>

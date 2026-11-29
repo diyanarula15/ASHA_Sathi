@@ -43,7 +43,7 @@ export function VisitSyncStatus({ visit, sync, canSync, onRetry }: {
   return <>
     <div className="visit-statuses">
       <StatusLabel tone="teal"><Icon name="check" size={18} />{copy.savedLocally}</StatusLabel>
-      <StatusLabel tone={synced ? 'teal' : 'amber'}>{syncing ? <Loader label={syncLabel} /> : <><Icon name={failed ? 'alert' : 'network'} size={18} />{syncLabel}</>}</StatusLabel>
+      <StatusLabel tone={synced ? 'teal' : 'amber'}>{syncing ? <Loader label={syncLabel} variant="wireframe" size={20} /> : <><Icon name={failed ? 'alert' : 'network'} size={18} />{syncLabel}</>}</StatusLabel>
       <StatusLabel><Icon name="people" size={18} />{reviewLabel}</StatusLabel>
     </div>
     {canRetry && <PrimaryButton variant="secondary" disabled={!canSync || sync.running} onClick={onRetry}>{copy.retrySync}</PrimaryButton>}

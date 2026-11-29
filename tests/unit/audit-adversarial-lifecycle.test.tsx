@@ -593,11 +593,11 @@ describe('Section 9 Adversarial Voice & Async Lifecycle Races', () => {
     });
     expect(document.querySelector('.mic-control')?.getAttribute('data-state')).toBe('listening');
 
-    // Language & Theme switch while locked listening is active
-    fireEvent.click(screen.getByRole('button', { name: /English में देखें/ }));
+    // Language & Theme switch while locked listening is active (moved to Settings in UI)
+    act(() => { setLang('en'); });
     expect(document.documentElement.lang).toBe('en');
     expect(document.querySelector('.mic-control')?.getAttribute('data-state')).toBe('listening');
-    fireEvent.click(screen.getByRole('button', { name: /dark mode/i }));
+    act(() => { setTheme('dark'); });
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(document.querySelector('.mic-control')?.getAttribute('data-state')).toBe('listening');
 

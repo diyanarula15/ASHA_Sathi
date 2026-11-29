@@ -6,6 +6,7 @@ import type { SpeechCapabilities } from '../services/speech/capabilities';
 import { getLocalSpeechStatus, localCaptureSupported, refreshLocalSpeech, subscribeLocalSpeech } from '../services/speech/localStatus';
 import { EmptyState } from '../components/EmptyState';
 import { Loader } from '../components/Loader';
+import { PrefToggles } from '../components/PrefToggles';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { StatusLabel } from '../components/StatusLabel';
 import { VocabularyManager } from '../features/vocabulary/VocabularyManager';
@@ -59,6 +60,16 @@ export function Settings({
     <>
       <h1 tabIndex={-1}>{hi.settings}</h1>
       <p className="english" lang="en">{en.settings}</p>
+
+      <section className="settings-section">
+        <div className="settings-pref-row">
+          <div>
+            <h2>{hi.appearanceHeading}</h2>
+            <p className="small muted">{hi.appearanceHelp}</p>
+          </div>
+          <PrefToggles />
+        </div>
+      </section>
 
       <section className="settings-section">
         <h2>{hi.simulation}</h2>

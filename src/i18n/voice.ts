@@ -4,10 +4,12 @@ import { registerCopy } from './locale';
 
 /** Hindi copy for the live voice control. Shown only from real recognition state. */
 export const voiceCopy = {
-  localEngine: 'स्थानीय Whisper · रिकॉर्डिंग रोकने के बाद पहचान होगी',
+  localEngine: 'स्थानीय हिंदी आवाज़ तैयार है',
   localEngineWithModel: (model: string) => `स्थानीय Whisper (${model}) · रिकॉर्डिंग रोकने के बाद पहचान होगी`,
   browserEngine: 'ब्राउज़र आवाज़ पहचान · फ़ॉलबैक',
   browserFallbackTip: 'छोटे वाक्यों में साफ़ बोलें और आगे बढ़ने से पहले पाठ जाँच लें।',
+  readyToListen: 'सुनने के लिए तैयार',
+  completedStatus: 'विवरण सुना गया',
   alternativesTitle: 'सुने गए अन्य विकल्प',
   modelLoading: 'स्थानीय मॉडल तैयार हो रहा है · अभी ब्राउज़र फ़ॉलबैक',
   modelLoadingNoFallback: 'स्थानीय मॉडल तैयार हो रहा है…',
@@ -59,10 +61,12 @@ export const voiceCopy = {
 } as const;
 
 registerCopy(voiceCopy, {
-  localEngine: 'Local Whisper · transcribes after recording stops',
+  localEngine: 'Offline Hindi voice ready',
   localEngineWithModel: (model: string) => `Local Whisper (${model}) · transcribes after recording stops`,
   browserEngine: 'Browser speech recognition · fallback',
   browserFallbackTip: 'Speak clearly in short sentences and check the text before continuing.',
+  readyToListen: 'Ready to listen',
+  completedStatus: 'Captured',
   alternativesTitle: 'Other heard options',
   modelLoading: 'Local model loading · browser fallback for now',
   modelLoadingNoFallback: 'Local model loading…',
