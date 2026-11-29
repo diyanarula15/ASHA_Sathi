@@ -12,6 +12,25 @@ const draft = createWorkingDraft(beneficiary, { clock: fixedClock, createId: () 
 const context: ParseContext = { draft, source: 'sample' };
 const parse = (text: string, visitDate = '2026-11-27') => parseVisit(text, { ...context, draft: { ...draft, visitDate } });
 
+describe('targeted follow-up interval answers', () => {
+  it.each([
+    ['5 days', '2026-12-02'], ['पांच दिन', '2026-12-02'], ['५ दिन', '2026-12-02'],
+    ['5 weeks', '2027-01-01'], ['पांच हफ्ते', '2027-01-01'], ['पाँच सप्ताह', '2027-01-01'],
+    ['in 5 days', '2026-12-02'], ['5 weeks later', '2027-01-01'],
+  ])('resolves %s from the visit date and requires confirmation', (answer, expected) => {
+    const result = parseTargetedField('followUpDate', answer, { ...context, draft: { ...draft, visitDate: '2026-11-27' } });
+    expect(result.candidate).toMatchObject({ value: expected, state: 'needs_confirmation', confirmedAt: null });
+    expect(result.candidate.evidence).toContain(answer);
+  });
+
+  it('does not turn unrelated intervals or competing answers into a date', () => {
+    expect(parse('5 days').fields.followUpDate.state).toBe('missing');
+    expect(parse('IFA 5 days').fields.followUpDate.state).toBe('missing');
+    expect(parseTargetedField('followUpDate', '5 days and 5 weeks', context).candidate.state).toBe('ambiguous');
+    expect(parseTargetedField('followUpDate', 'IFA 5 days', context).candidate.value).toBeNull();
+  });
+});
+
 describe('Phase 2 contextual parser / specification U01–U28', () => {
   it('U01: processes the full submitted transcript into real unconfirmed candidates', () => {
     const result = parse(PRIMARY_TRANSCRIPT);

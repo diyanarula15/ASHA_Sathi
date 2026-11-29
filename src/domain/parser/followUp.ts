@@ -151,8 +151,12 @@ export function parseFollowUp(transcript: string, tokens: readonly Token[], cont
     const hasKeBaad = ['ke', 'के'].includes(next1) && afterWords.has(next2);
     const hasContextualMein = ['mein', 'me', 'में'].includes(next1) && contextual(unitIndex);
     const hasAfter = afterWords.has(next1) || hasKeBaad || hasContextualMein;
-    if (!hasAfter && !prefixInterval) return;
-    const baseSuffixTokens = hasKeBaad ? 3 : 2;
+    // A bare duration is meaningful when it is the complete answer to the
+    // follow-up question, but not in an unrestricted visit transcript.
+    const targetedBareInterval = targeted && !!count && count.start === bounds.start
+      && unitIndex + 1 === bounds.end && !hasMed && !hasForeignInClause(bounds);
+    if (!hasAfter && !prefixInterval && !targetedBareInterval) return;
+    const baseSuffixTokens = targetedBareInterval ? 1 : hasKeBaad ? 3 : 2;
     const trailingComeVerb = ['आना', 'aana'].includes(tokens[unitIndex + baseSuffixTokens]?.text ?? '') ? 1 : 0;
     const suffixTokens = baseSuffixTokens + trailingComeVerb;
     // A medicine schedule in the same conjunct requires a local follow-up anchor, not an earlier conjunct's anchor.

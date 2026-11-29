@@ -91,6 +91,27 @@ async function expectMinHeight(locator: ReturnType<Page['getByRole']>, minimum: 
 }
 
 test.describe('Phase 3 guided visit workflow', () => {
+  for (const [answer, days] of [['पांच दिन', 5], ['पांच हफ्ते', 35]] as const) {
+    test(`a follow-up answer of ${answer} resolves and requires confirmation`, async ({ page }) => {
+      await installSpeech(page, 'absent');
+      await page.goto('/');
+      await allowConsent(page);
+      await page.getByLabel('मुलाक़ात का विवरण लिखें', { exact: true }).fill('BP 120 by 80, saat mahine');
+      await button(page, 'जानकारी तैयार करें').click();
+      await button(page, 'जानकारी की पुष्टि करें').click();
+      await answerYes(page);
+      await answerYes(page);
+      await expect(h1(page, 'अगली मुलाक़ात कब है?')).toBeVisible();
+      const visitDate = await page.evaluate(() => JSON.parse(localStorage.getItem('asha-sathi:v1')!).workingDraft.visit.visitDate as string);
+      await page.getByLabel('सही जानकारी लिखें', { exact: true }).fill(answer);
+      await button(page, 'जानकारी जाँचें').click();
+      await expect(h1(page, 'अगली मुलाक़ात')).toBeVisible();
+      await expect(page.locator('.confirmation-value')).toHaveText(formatHi(addDays(visitDate, days)));
+      await answerYes(page);
+      await expect(button(page, 'आगे बढ़ें — अंतिम जाँच')).toBeVisible();
+    });
+  }
+
   test('A: canonical sample reaches a session-only receipt with TTS never confirming by itself', async ({ page }) => {
     await installSpeech(page, 'ends');
     await page.goto('/');
