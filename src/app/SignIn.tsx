@@ -36,7 +36,7 @@ export function SignIn({ onSignedIn }: SignInProps = {}) {
     <div className="signin-top"><PrefToggles /></div>
     <div className="signin-hero">
       <WireLogo size={208} />
-      <h1 className="signin-wordmark">{hi.brandHindi}</h1>
+      <h1 className="signin-wordmark notranslate" translate="no">{hi.brandHindi}</h1>
       <p className="signin-tagline">{hi.tagline}</p>
     </div>
     <form className="signin-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>

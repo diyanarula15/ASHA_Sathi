@@ -141,4 +141,37 @@ describe('Clinical parser ASR & Hinglish optimizations', () => {
     expect(res13.fields.followUpDate.value).toBe('2026-12-06');
     assertDisjointValidSpans(ho13, res13.evidenceSpans);
   });
+
+  it('parses hosted CPU int8 and WebSpeech BP variants safely without mis-splitting valid 122/80 or pairing ages/months', () => {
+    const validCases: Array<[string, { systolic: number; diastolic: number }]> = [
+      ['बीपी एक सौ बीस बाईस अस्सी', { systolic: 120, diastolic: 80 }],
+      ['बीपी एक सौ बाईस बाय अस्सी', { systolic: 122, diastolic: 80 }],
+      ['बी.पी. 130/90', { systolic: 130, diastolic: 90 }],
+      ['B.P. 140 by 90', { systolic: 140, diastolic: 90 }],
+      ['रक्तचाप 126 बट्टा 82', { systolic: 126, diastolic: 82 }],
+      ['ब्लडप्रेशर 130 भाई 90', { systolic: 130, diastolic: 90 }],
+      ['BP 120 80', { systolic: 120, diastolic: 80 }],
+      ['बीपी एक सौ बीस अस्सी', { systolic: 120, diastolic: 80 }],
+    ];
+    for (const [text, expected] of validCases) {
+      const res = parseVisit(text, { draft, source: 'browser' });
+      expect(res.fields.bp.state, text).toBe('needs_confirmation');
+      expect(res.fields.bp.value, text).toEqual(expected);
+      assertDisjointValidSpans(text, res.evidenceSpans);
+    }
+
+    const targetedSpace = parseTargetedField('bp', '130 90', { draft, source: 'browser' });
+    expect(targetedSpace.candidate.state).toBe('needs_confirmation');
+    expect(targetedSpace.candidate.value).toEqual({ systolic: 130, diastolic: 90 });
+
+    // Safety: never pair a BP reading with a trailing pregnancy duration or 3rd ambiguous number.
+    const withMonths = parseVisit('BP 130 7 महीने', { draft, source: 'browser' });
+    expect(withMonths.fields.bp.value).toBeNull();
+    const withTrailingUnit = parseVisit('BP 130 80 महीने', { draft, source: 'browser' });
+    expect(withTrailingUnit.fields.bp.value).toBeNull();
+
+    const tripleNums = parseVisit('BP 120 80 90', { draft, source: 'browser' });
+    expect(tripleNums.fields.bp.state).toBe('ambiguous');
+    expect(tripleNums.fields.bp.value).toBeNull();
+  });
 });

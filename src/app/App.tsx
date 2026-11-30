@@ -468,7 +468,7 @@ export default function App({
                 <WireLogo size={34} />
               </span>
               <span className="brand-text">
-                <span className="brand-name">
+                <span className="brand-name notranslate" translate="no">
                   {profile ? (
                     <>
                       <span className="brand-greet">{hi.hello}, </span>

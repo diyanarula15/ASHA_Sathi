@@ -44,7 +44,7 @@ export async function checkLocalSpeech(): Promise<void> {
   clearTimeout(timer);
   timer = undefined;
   const abort = new AbortController();
-  const timeout = setTimeout(() => abort.abort(), 2000);
+  const timeout = setTimeout(() => abort.abort(), 8_000);
   try {
     const response = await fetch('/api/speech/status', { signal: abort.signal, cache: 'no-store' });
     if (!response.ok) throw new Error('unavailable');

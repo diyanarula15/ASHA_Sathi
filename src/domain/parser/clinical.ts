@@ -7,9 +7,12 @@ import { candidate, clauseBounds, evidenceSpan, indices, isNumberToken, missing,
 
 type BP = { systolic: number; diastolic: number };
 const separators = new Set([
-  '/', 'by', 'upar', 'over', 'बाय', 'ऊपर', 'बटा', 'बटे',
-  'बता', 'बात', 'बाई', 'बाये', 'बाए', 'बाएं', 'ओवर', 'स्लैश', 'slash', 'upon', '-',
+  '/', 'by', 'upar', 'over', 'बाय', 'ऊपर', 'बटा', 'बटे', 'बट्टा',
+  'बता', 'बात', 'बेटा', 'बाई', 'बाये', 'बाए', 'बाएं', 'बायें', 'बायीं', 'बायां', 'बायाँ',
+  'भाई', 'ओवर', 'स्लैश', 'slash', 'upon', 'अपॉन', 'ऑन', '-',
 ]);
+const numberFlankedSeparators = new Set(['बात', 'बेटा']);
+const asrByNumberSlips = new Set(['बाईस', 'बाइस']);
 const ENGLISH_ALPHA_WORD = /^[a-z]+$/;
 const bpGlue = new Set([':', '=', 'tha', 'hai', 'was', 'is', 'था', 'है']);
 const bpFillers = new Set([
@@ -135,7 +138,7 @@ function thirdPartyAttribution(tokens: readonly Token[], index: number): boolean
 function isValidBPSeparator(tokens: readonly Token[], index: number, start: number, limit: number): boolean {
   const word = tokens[index]?.text ?? '';
   if (!separators.has(word)) return false;
-  if (word === 'बात') {
+  if (numberFlankedSeparators.has(word)) {
     return index > start && index + 1 < limit && isNumberToken(tokens[index - 1]);
   }
   if (word === '-') {
@@ -164,6 +167,56 @@ function readPair(tokens: readonly Token[], from: number, limit: number, evidenc
   const sepLimit = Math.min(limit, start + 9);
   while (separator < sepLimit && !isValidBPSeparator(tokens, separator, start, sepLimit)) separator += 1;
   if (separator >= sepLimit) {
+    // Fallback 1: Whisper CPU int8 occasionally transcribes "बाय" ("by") as "बाईस" ("22") between two valid BP values.
+    for (let slip = start + 1; slip < sepLimit - 1; slip += 1) {
+      if (!asrByNumberSlips.has(tokens[slip]?.text ?? '')) continue;
+      const leftSlip = parseBPNumber(tokenText(tokens, start, slip));
+      const rightSlip = numberPrefix(tokens, slip + 1, limit, parseBPNumber);
+      if (leftSlip.status === 'parsed' && rightSlip && rightSlip.value !== null
+        && validateBP({ systolic: leftSlip.value, diastolic: rightSlip.value }).valid) {
+        const trailingWord = tokens[rightSlip.end + 1]?.text ?? '';
+        const trailingNumberAmbiguous = rightSlip.end < limit
+          && isNumberToken(tokens[rightSlip.end])
+          && !bpTrailingUnits.has(trailingWord)
+          && !calendarMonthWords.has(trailingWord)
+          && trailingWord !== '/'
+          && trailingWord !== '-';
+        return {
+          value: { systolic: leftSlip.value, diastolic: rightSlip.value },
+          range: { start: evidenceStart, end: rightSlip.end },
+          consumed: indices(evidenceStart, rightSlip.end),
+          ambiguous: sawUncertainty || trailingNumberAmbiguous,
+        };
+      }
+    }
+    // Fallback 2: Dropped separator directly after an explicit BP anchor or on the targeted BP screen
+    // (e.g. "BP 120 80", "बीपी एक सौ बीस अस्सी"), accepted only when both numbers pass strict BP bounds.
+    const firstNum = numberPrefix(tokens, start, limit, parseBPNumber);
+    if (firstNum && firstNum.value !== null && !firstNum.ambiguous && firstNum.end < limit) {
+      const afterFirst = tokens[firstNum.end]?.text ?? '';
+      if (!bpTrailingUnits.has(afterFirst) && !calendarMonthWords.has(afterFirst)) {
+        const secondNum = numberPrefix(tokens, firstNum.end, limit, parseBPNumber);
+        const afterSecond = secondNum ? (tokens[secondNum.end]?.text ?? '') : '';
+        if (secondNum && secondNum.value !== null && !secondNum.ambiguous
+          && !bpTrailingUnits.has(afterSecond) && !calendarMonthWords.has(afterSecond)
+          && !['/', '-'].includes(afterSecond)
+          && validateBP({ systolic: firstNum.value, diastolic: secondNum.value }).valid) {
+          const trailingWord = tokens[secondNum.end + 1]?.text ?? '';
+          const trailingNumberAmbiguous = secondNum.end < limit
+            && isNumberToken(tokens[secondNum.end])
+            && !bpTrailingUnits.has(trailingWord)
+            && !calendarMonthWords.has(trailingWord)
+            && trailingWord !== '/'
+            && trailingWord !== '-';
+          return {
+            value: { systolic: firstNum.value, diastolic: secondNum.value },
+            range: { start: evidenceStart, end: secondNum.end },
+            consumed: indices(evidenceStart, secondNum.end),
+            ambiguous: sawUncertainty || trailingNumberAmbiguous,
+          };
+        }
+      }
+    }
     return { value: null, range: { start: evidenceStart, end: Math.min(limit, Math.max(start + 1, Math.min(limit, start + 8))) }, consumed: [], ambiguous: false };
   }
   let numStart = start;

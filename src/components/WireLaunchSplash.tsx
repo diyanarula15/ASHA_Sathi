@@ -384,7 +384,7 @@ export function WireLaunchSplash({ mode = 'launch', personName, onReveal, onDone
     >
       <canvas ref={canvasRef} className="wire-splash-canvas" aria-hidden="true" />
       <div ref={brandRef} className="wire-splash-brand" aria-hidden="true">
-        <p className="wire-splash-title">{heading}</p>
+        <p className="wire-splash-title notranslate" translate="no">{heading}</p>
         <p className="wire-splash-tagline">{subtitle}</p>
         <span className="wire-splash-bar"><span /></span>
       </div>

@@ -29,6 +29,8 @@ from model_config import (
 MAX_BYTES = 8 * 1024 * 1024
 MAX_SECONDS = 61
 SAMPLE_RATE = 16000
+EDGE_PAD_SECONDS = 0.35
+TARGETED_BEAM_CONTEXTS = frozenset({"bp", "monthsPregnant", "followUpDate", "confirmation"})
 LOAD_RETRY_DELAYS = (5, 15, 30, 60)
 RETRY_COOLDOWN_SECONDS = 60
 CANCEL_DRAIN_WAIT_SECONDS = 25.0
@@ -115,6 +117,17 @@ async def lifespan(_app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@app.get("/")
+def root_health():
+    return {
+        "service": "asha-sathi-speech",
+        "available": state == "ready",
+        "state": state,
+        "provider": "faster-whisper",
+        "model": active_model_name,
+    }
+
+
 @app.get("/api/speech/status")
 def status():
     global state, _loading_thread
@@ -180,13 +193,17 @@ def transcribe(payload: bytes, context: str | None = None):
     audio = preprocess_audio(decode_bounded(payload))
     if len(audio) < SAMPLE_RATE // 5 or float(np.max(np.abs(audio), initial=0)) < 0.001:
         return ""
+    # Pad leading/trailing silence so Silero VAD and Whisper spectrogram edges do not clip short BP utterances.
+    pad = np.zeros(int(EDGE_PAD_SECONDS * SAMPLE_RATE), dtype=np.float32)
+    padded_audio = np.concatenate((pad, audio, pad))
     prompt = PROMPTS_BY_CONTEXT.get(context, MEDICAL_PROMPT)
     max_new_tokens = MAX_TOKENS_BY_CONTEXT.get(context, MAX_TOKENS_BY_CONTEXT["visit_summary"])
+    beam_size = max(2, active_beam_size) if context in TARGETED_BEAM_CONTEXTS else active_beam_size
     segments, _info = model.transcribe(
-        audio,
+        padded_audio,
         language="hi",
         task="transcribe",
-        beam_size=active_beam_size,
+        beam_size=beam_size,
         temperature=0,
         initial_prompt=prompt,
         condition_on_previous_text=False,
@@ -247,8 +264,16 @@ async def _acquire_inference_slot(request: Request) -> bool:
 @app.post("/api/speech/transcribe")
 async def recognize(request: Request):
     origin = request.headers.get("origin")
-    if origin and urlsplit(origin).netloc.lower() != (request.headers.get("host") or "").lower():
-        raise HTTPException(403, detail="origin-not-allowed")
+    if origin:
+        origin_host = urlsplit(origin).netloc.lower()
+        req_host = (request.headers.get("host") or "").lower()
+        allowed = {h.strip().lower() for h in os.environ.get("SPEECH_ALLOWED_ORIGINS", "").split(",") if h.strip()}
+        allowed_suffixes = tuple(
+            s.strip().lower() for s in os.environ.get("SPEECH_ALLOWED_ORIGIN_SUFFIXES", "").split(",") if s.strip()
+        )
+        suffix_ok = bool(allowed_suffixes) and any(origin_host.endswith(suffix) for suffix in allowed_suffixes)
+        if origin_host != req_host and origin_host not in allowed and not suffix_ok:
+            raise HTTPException(403, detail="origin-not-allowed")
     if state != "ready":
         raise HTTPException(503, detail="model-not-ready")
     if not request.headers.get("content-type", "").split(";", 1)[0].strip().lower().startswith("audio/"):

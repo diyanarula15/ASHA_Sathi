@@ -471,6 +471,42 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
             self.assertGreater(speech_app._last_failed_at, 0.0)
             self.assertEqual([c.args[0] for c in sleep_mock.call_args_list], [5, 15])
 
+    def test_targeted_bp_context_uses_beam_size_two_and_edge_padding(self):
+        payload, raw_samples = tone_wav(1)
+        fake_model = MagicMock()
+        fake_model.transcribe.return_value = ([SimpleNamespace(text="एक सौ तीस बता नब्बे")], None)
+        with (
+            patch.object(speech_app, "model", fake_model),
+            patch.object(speech_app, "active_beam_size", 1),
+        ):
+            text = speech_app.transcribe(payload, context="bp")
+        self.assertEqual(text, "एक सौ तीस बता नब्बे")
+        audio_arg = fake_model.transcribe.call_args.args[0]
+        expected_pad = int(speech_app.EDGE_PAD_SECONDS * speech_app.SAMPLE_RATE) * 2
+        self.assertEqual(len(audio_arg), raw_samples + expected_pad)
+        self.assertEqual(fake_model.transcribe.call_args.kwargs["beam_size"], 2)
+
+    def test_allowed_origins_env_permits_configured_proxy_origin_only(self):
+        payload, _ = tone_wav(1)
+        client = TestClient(speech_app.app)
+        with (
+            patch.object(speech_app, "state", "ready"),
+            patch.object(speech_app, "transcribe", return_value="बीपी 120/80"),
+            patch.dict(os.environ, {"SPEECH_ALLOWED_ORIGINS": "asha-sathi.vercel.app"}, clear=False),
+        ):
+            ok_resp = client.post(
+                "/api/speech/transcribe",
+                content=payload,
+                headers={"content-type": "audio/wav", "origin": "https://asha-sathi.vercel.app"},
+            )
+            bad_resp = client.post(
+                "/api/speech/transcribe",
+                content=payload,
+                headers={"content-type": "audio/wav", "origin": "https://evil.example"},
+            )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(bad_resp.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

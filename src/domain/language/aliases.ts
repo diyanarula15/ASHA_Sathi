@@ -53,7 +53,10 @@ export const MONTH_UNITS: readonly string[] = Object.freeze([
   'mahine', 'mahina', 'mahino', 'mahiney', 'महीने', 'महीना', 'महीनों', 'माह', 'month', 'months', 'मंथ', 'मंथ्स',
 ]);
 
-export const BP_ANCHORS: readonly string[] = Object.freeze(['bp', 'बीपी', 'बी पी', 'blood pressure', 'ब्लड प्रेशर']);
+export const BP_ANCHORS: readonly string[] = Object.freeze([
+  'bp', 'b.p.', 'b.p', 'b p', 'बीपी', 'बी पी', 'बी.पी.', 'बी.पी',
+  'blood pressure', 'ब्लड प्रेशर', 'ब्लडप्रेशर', 'रक्तचाप',
+]);
 
 export const FOLLOW_UP_ANCHORS: readonly string[] = Object.freeze([
   'follow-up', 'follow up', 'followup', 'फॉलो-अप', 'फॉलो अप',
