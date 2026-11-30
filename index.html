@@ -3,9 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#F7EFDA" />
-    <meta name="description" content="ASHA Sathi — केवल काल्पनिक डेटा वाला गर्भावस्था जाँच दस्तावेज़ीकरण प्रोटोटाइप।" />
+    <meta name="application-name" content="ASHA Sathi" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="ASHA Sathi" />
+    <meta name="description" content="ASHA Sathi — Voice-first Hindi/Hinglish antenatal care (ANC) documentation companion for ASHA workers (synthetic demo)." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="ASHA Sathi · आशा साथी" />
+    <meta property="og:description" content="Voice-first Hindi/Hinglish antenatal care documentation with read-back confirmation, offline queue, and ANM review." />
+    <meta property="og:image" content="/icon-512.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>ASHA Sathi · आशा साथी</title>
+    <script>
+      (function () {
+        try {
+          var d = document.documentElement;
+          var savedTheme = localStorage.getItem('asha-sathi.theme');
+          var theme = savedTheme === 'dark' || savedTheme === 'light'
+            ? savedTheme
+            : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          d.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#161513' : '#F7EFDA');
+          var savedLang = localStorage.getItem('asha-sathi.lang');
+          if (savedLang === 'en' || savedLang === 'hi') d.lang = savedLang;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

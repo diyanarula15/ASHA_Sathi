@@ -109,7 +109,7 @@ export default function App({
     getVocabulary: getCurrentVocabulary,
   }));
   const workflow = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  useLang(); // re-render the whole tree when the interface language changes
+  const lang = useLang(); // re-render the whole tree when the interface language changes
   const [memoryBeneficiaries] = useState(() => repository ? [] : createBeneficiaries(clock));
   const beneficiaries = persisted?.beneficiaries ?? memoryBeneficiaries;
   const savedVisits = persisted?.savedVisits ?? [];
@@ -195,8 +195,18 @@ export default function App({
     return () => { voiceRef.current = null; };
   }, [voice]);
   useEffect(() => {
-    mainRef.current?.querySelector<HTMLElement>('h1')?.focus();
+    try { window.scrollTo?.(0, 0); } catch { /* jsdom has no layout scroll */ }
+    mainRef.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
   }, [page, detailId, workflow.phase, workflow.engine?.activePrompt?.promptId]);
+  useEffect(() => {
+    let sectionTitle: string = hi.todayHeading;
+    if (inVisit && selected) sectionTitle = personName(selected.name);
+    else if (page === 'visits') sectionTitle = detailId ? persistenceCopy.details : hi.visits;
+    else if (page === 'claim') sectionTitle = hi.claimHeading;
+    else if (page === 'settings') sectionTitle = hi.settings;
+    else if (page === 'anm') sectionTitle = hi.anmHeading;
+    document.title = `${hi.brandHindi} · ${sectionTitle}`;
+  }, [lang, page, detailId, inVisit, selected]);
   useEffect(() => {
     if (!workflow.engine || workflow.phase === 'finalized' || (repository && !workflow.persistenceError)) return;
     const warnBeforeLeaving = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -442,6 +452,7 @@ export default function App({
   const workflowWriteError = workflow.persistenceError && persistenceErrorText(workflow.persistenceError);
   return <>
     <div className={`app-shell${inVisit || page === 'anm' || needsRecovery ? ' without-nav' : ''}`} inert={dialogOpen || modalOpen}>
+      <a href="#main-content" className="skip-link">{hi.skipToContent}</a>
       <header className="app-header">
         <div className="brand-row">
           <div className="brand">
@@ -497,7 +508,7 @@ export default function App({
             onStartFollowUp={(beneficiary, task) => { setAssistantOpen(false); startFollowUpTask(beneficiary, task); }}
             vocabulary={activeVocabulary}
           />}
-          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={20} /><span className="sr-only">{hi.settings}</span></button>}
+          {!needsRecovery && !inVisit && page !== 'anm' && page !== 'settings' && <button type="button" className="settings-button" title={hi.settings} onClick={() => { stopSpeech(); setPage('settings'); }}><Icon name="settings" size={20} /><span className="sr-only">{hi.settings}</span></button>}
           <LanguageToggle /></div>
         </div>
         <p className="header-meta">
@@ -512,7 +523,7 @@ export default function App({
           </span>
         </p>
       </header>
-      <main ref={mainRef} className="main-content">
+      <main id="main-content" ref={mainRef} className="main-content">
         {needsRecovery ? <section className="review-screen" aria-labelledby="recovery-title">
           <h1 id="recovery-title" tabIndex={-1}>{persistenceCopy.recoveryHeading}</h1>
           <p role="alert">{recoveryReason(repository.getRecoveryError())}</p>

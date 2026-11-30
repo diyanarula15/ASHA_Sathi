@@ -21,6 +21,7 @@ export function PrefToggles({ showLanguage = true }: { showLanguage?: boolean })
   return <div className="pref-toggles">
     {showLanguage && <LanguageToggle />}
     <button ref={themeRef} type="button" className="pref-toggle" aria-label={theme === 'dark' ? hi.lightMode : hi.darkMode}
+      title={theme === 'dark' ? hi.lightMode : hi.darkMode}
       onClick={() => spillFrom(themeRef.current, () => setTheme(theme === 'dark' ? 'light' : 'dark'))}>
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false">
         {theme === 'dark'

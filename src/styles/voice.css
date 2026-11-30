@@ -248,8 +248,8 @@
   transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .assistant-handsfree-pill.is-active {
-  border-color: color-mix(in srgb, var(--color-accent) 36%, var(--color-border));
-  background: color-mix(in srgb, var(--color-accent) 8%, var(--color-canvas));
+  border-color: color-mix(in srgb, var(--color-accent) 36%, transparent);
+  background: var(--color-accent-soft);
 }
 .assistant-handsfree-pill:active { transform: scale(.99); }
 .assistant-handsfree-dot {

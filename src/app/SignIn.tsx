@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { PrefToggles } from '../components/PrefToggles';
 import { WireLaunchSplash } from '../components/WireLaunchSplash';
 import { canPlayWireSplash } from '../components/wireSplashSupport';
@@ -13,12 +13,15 @@ type SignInProps = {
 
 /** First screen: the ASHA gives her name and ASHA ID once; the app then greets her by name. */
 export function SignIn({ onSignedIn }: SignInProps = {}) {
-  useLang(); // re-render in the new language
+  const lang = useLang(); // re-render in the new language
   const [revealed, setRevealed] = useState<boolean>(() => !canPlayWireSplash());
   const [name, setName] = useState('');
   const [ashaId, setAshaId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
+  useEffect(() => {
+    document.title = `${hi.brandHindi} · ${hi.signInTitle}`;
+  }, [lang]);
   const submit = () => {
     const trimmed = name.trim();
     if (!trimmed) return setError(hi.nameMissing);
@@ -39,12 +42,12 @@ export function SignIn({ onSignedIn }: SignInProps = {}) {
     <form className="signin-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <label className="field">
         <span className="field-label">{hi.yourName}</span>
-        <input value={name} autoComplete="name" enterKeyHint="next" aria-invalid={error === hi.nameMissing}
+        <input value={name} placeholder={hi.namePlaceholder} autoComplete="name" enterKeyHint="next" aria-invalid={error === hi.nameMissing}
           aria-describedby={error ? errorId : undefined} onChange={(event) => { setName(event.target.value); setError(null); }} />
       </label>
       <label className="field">
         <span className="field-label">{hi.ashaId} <span className="field-hint">· {hi.ashaIdHelp}</span></span>
-        <input className="field-digits" value={ashaId} inputMode="numeric" autoComplete="off" enterKeyHint="go" maxLength={10}
+        <input className="field-digits" value={ashaId} placeholder={hi.ashaIdPlaceholder} inputMode="numeric" autoComplete="off" enterKeyHint="go" maxLength={10}
           aria-invalid={error === hi.idInvalid} aria-describedby={error ? errorId : undefined}
           onChange={(event) => { setAshaId(event.target.value.replace(/\D/g, '')); setError(null); }} />
       </label>

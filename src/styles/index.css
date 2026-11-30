@@ -80,6 +80,31 @@ body { margin: 0; font-size: 16.5px; line-height: 1.6; background: var(--color-c
 /* Headings already follow the selected language; avoid repeating their English translation. */
 .english, .nav-english { display: none; }
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.skip-link {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  z-index: 700;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  color: var(--color-canvas);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-160%);
+  transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+.skip-link:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
 button, textarea, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 button:disabled { cursor: not-allowed; }
@@ -229,6 +254,8 @@ h2 { font-size: var(--fs-title); font-weight: 600; line-height: 1.35; letter-spa
 
 /* ---------- Today (editorial de-carded layout) ---------- */
 .today-hero { position: relative; overflow: hidden; margin: 2px 0 0; padding: 18px 20px 8px; border-radius: 24px; background: var(--color-ink); color: var(--color-canvas); box-shadow: 0 10px 28px -20px rgb(31 29 26 / 45%); }
+.today-hero .wire-accent--corner { opacity: 0.48; }
+:root[data-theme="dark"] .today-hero .wire-accent--corner { opacity: 0.26; }
 :root .today-hero :focus-visible { outline-color: var(--color-canvas); }
 .today-hero-top { position: relative; z-index: 1; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 :root .today-hero h1 { font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; opacity: .82; font-family: inherit; letter-spacing: 0; }
@@ -385,9 +412,12 @@ h2 { font-size: var(--fs-title); font-weight: 600; line-height: 1.35; letter-spa
 .field-label { font-size: var(--fs-xs); font-weight: 650; color: var(--color-muted); }
 .field-hint { font-weight: 500; }
 .field input { width: 100%; min-height: 44px; padding: 0; border: 0; outline: 0; background: none; font-size: var(--fs-title); font-weight: 650; }
+.field input::placeholder { color: color-mix(in srgb, var(--color-muted) 68%, transparent); font-weight: 450; letter-spacing: normal; }
 .field-digits { letter-spacing: 4px; font-variant-numeric: tabular-nums; }
 .signin-error { color: var(--color-coral); font-weight: 650; font-size: var(--fs-sm); padding: 0 6px; }
 .signin-fine { text-align: center; font-size: var(--fs-xs); color: var(--color-muted); }
+.error-boundary { justify-content: center; gap: 16px; }
+.error-boundary-body { margin-top: 8px; max-width: 34ch; }
 
 /* ---------- Generic blocks (consent, capture, settings, dialogs) ---------- */
 .consent-mark, .empty-state-mark { position: relative; width: 88px; height: 88px; display: grid; place-items: center; }
@@ -448,6 +478,21 @@ textarea::placeholder { color: var(--color-muted); }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 ::view-transition-new(root) { z-index: 2; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+@media (min-width: 520px) {
+  .bottom-nav {
+    border-left: 1px solid var(--color-border);
+    border-right: 1px solid var(--color-border);
+    border-radius: 22px 22px 0 0;
+    box-shadow: 0 -8px 28px -16px rgb(31 29 26 / 20%);
+  }
+}
+@media (min-width: 600px) {
+  .signin { justify-content: center; gap: 8px; }
+  .signin-top { position: fixed; top: 18px; right: max(20px, calc(50% - 220px)); }
+  .signin-form { margin-top: 24px; padding-top: 12px; }
+  .modal-backdrop { align-items: center; padding: 24px; }
+  .draft-dialog { max-height: min(86dvh, 720px); }
+}
 @media (max-width: 359px) {
   .brand-row { flex-wrap: wrap; row-gap: 6px; }
   .brand { min-width: 0; }

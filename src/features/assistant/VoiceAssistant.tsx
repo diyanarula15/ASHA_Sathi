@@ -936,6 +936,7 @@ export function VoiceAssistant(props: Props) {
           onOpen();
         }}
         aria-label={p0Copy.assistant.title}
+        title={p0Copy.assistant.title}
       >
         <Icon name="mic" size={16} />
         <span>{p0Copy.assistant.trigger}</span>

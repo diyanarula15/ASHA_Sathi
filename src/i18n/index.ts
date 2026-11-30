@@ -154,6 +154,13 @@ export const hi = {
   clearSearch: 'खोज साफ़ करें',
   searchNoResults: 'इस खोज से कोई लाभार्थी नहीं मिली।',
   openingTodayVisits: 'आज की सूची तैयार हो रही है…',
+  signInTitle: 'साइन इन',
+  namePlaceholder: 'उदा. सरला यादव',
+  ashaIdPlaceholder: 'उदा. 482107',
+  skipToContent: 'मुख्य सामग्री पर जाएँ',
+  errorBoundaryTitle: 'कुछ तकनीकी रुकावट आई है',
+  errorBoundaryBody: 'आपके फ़ोन में सेव किया गया डेटा सुरक्षित है। आगे बढ़ने के लिए पेज फिर खोलें।',
+  errorBoundaryReload: 'पेज फिर खोलें',
 } as const;
 
 registerCopy(hi, {
@@ -310,6 +317,13 @@ registerCopy(hi, {
   clearSearch: 'Clear search',
   searchNoResults: 'No beneficiary matches your search.',
   openingTodayVisits: 'Opening today’s visits…',
+  signInTitle: 'Sign in',
+  namePlaceholder: 'e.g. Sarla Yadav',
+  ashaIdPlaceholder: 'e.g. 482107',
+  skipToContent: 'Skip to main content',
+  errorBoundaryTitle: 'Something unexpected happened',
+  errorBoundaryBody: 'Your saved data on this phone is safe. Reload the page to continue.',
+  errorBoundaryReload: 'Reload page',
 });
 
 export const en = {
