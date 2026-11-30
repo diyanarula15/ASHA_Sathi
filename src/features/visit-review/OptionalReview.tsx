@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { FieldCard } from '../../components/FieldCard';
 import { Icon } from '../../components/Icon';
 import { PrimaryButton } from '../../components/PrimaryButton';
@@ -8,13 +8,21 @@ import { useLang } from '../../i18n/locale';
 import { hindiChoiceLabel, optionalChoices, optionalQuestion, reviewCopy } from '../../i18n/review';
 import { voiceCopy } from '../../i18n/voice';
 import type { FindingResolution, OptionalClarification, OptionalField, TargetedParseOrigin } from '../../domain/engineContracts';
+import { OPTIONAL_HANDOFF_MS, useHandsFreeVoice } from '../../services/speech/handsFree';
 import { MicControl } from '../voice/MicControl';
 import type { VoiceCapture } from '../voice/contracts';
 import type { VisitController, VisitSessionContext, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import { OptionalFindings } from './OptionalFindings';
 import '../../styles/review.css';
 
-type OptionalReviewProps = { snapshot: VisitWorkflowSnapshot; controller: VisitController; voice?: VoiceCapture };
+type OptionalReviewProps = {
+  snapshot: VisitWorkflowSnapshot;
+  controller: VisitController;
+  voice?: VoiceCapture;
+  /** True only when the current visit was launched via the hands-free VoiceAssistant flow. */
+  handsFreeAutoAdvance?: boolean;
+  onCancelHandsFree?: () => void;
+};
 
 const OPTIONAL_FIELDS: readonly OptionalField[] = ['symptoms', 'medicinesGiven'];
 
@@ -38,24 +46,66 @@ function toggleCorrectionPhrase(current: string, phrase: string, exclusivePhrase
 }
 
 /** Optional symptoms and medicines; every value, flag and clarification comes from the controller snapshot. */
-export function OptionalReview({ snapshot, controller, voice }: OptionalReviewProps) {
+export function OptionalReview({
+  snapshot,
+  controller,
+  voice,
+  handsFreeAutoAdvance = false,
+  onCancelHandsFree,
+}: OptionalReviewProps) {
   useLang();
+  const handsFree = useHandsFreeVoice();
   const { context, engine } = snapshot;
   const baseNotes = engine?.visit.notes ?? '';
   const noteKey = `${context?.sessionId ?? ''}:${baseNotes}`;
   const [noteDraft, setNoteDraft] = useState(() => ({ key: noteKey, text: baseNotes }));
-  if (!context || !engine) return null;
-  const draftNotes = noteDraft.key === noteKey ? noteDraft.text : baseNotes;
+  const [cancelledSession, setCancelledSession] = useState<string | null>(null);
   const busy = snapshot.phase === 'processing';
   const interactive = snapshot.phase === 'reviewing_optional' && snapshot.editingField === null;
-  const request = engine.activeParseRequest;
   const clarifications = snapshot.summary?.optionalClarifications ?? [];
+  const shouldAutoAdvance = Boolean(
+    context
+    && engine
+    && handsFreeAutoAdvance
+    && handsFree
+    && snapshot.inputMode === 'browser'
+    && interactive
+    && !busy
+    && clarifications.length === 0
+    && cancelledSession !== context.sessionId,
+  );
+
+  useEffect(() => {
+    if (!shouldAutoAdvance || !context) return;
+    const timer = setTimeout(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      controller.continue(context);
+    }, OPTIONAL_HANDOFF_MS);
+    return () => { clearTimeout(timer); };
+  }, [context, controller, shouldAutoAdvance]);
+
+  if (!context || !engine) return null;
+  const draftNotes = noteDraft.key === noteKey ? noteDraft.text : baseNotes;
+  const request = engine.activeParseRequest;
+  const stopAutoAdvance = () => {
+    setCancelledSession(context.sessionId);
+    onCancelHandsFree?.();
+  };
 
   return (
     <section className="review-screen optional-review" aria-labelledby="optional-title">
       <p className="eyebrow">{reviewCopy.optionalStep}</p>
       <h1 id="optional-title" tabIndex={-1}>{reviewCopy.optionalHeading}</h1>
       <p className="english" lang="en">{reviewCopy.optionalEnglish}</p>
+      {shouldAutoAdvance && (
+        <div className="capture-autoarm-banner" data-testid="optional-handoff" role="status" aria-live="polite">
+          <span className="capture-autoarm-dot" aria-hidden="true" />
+          <span className="capture-autoarm-text">{reviewCopy.handsFreeOptionalBanner}</span>
+          <button type="button" className="capture-autoarm-cancel" onClick={stopAutoAdvance}>
+            {reviewCopy.handsFreeCancel}
+          </button>
+        </div>
+      )}
       <p className="small muted">{reviewCopy.optionalHelp}</p>
       {busy && <p className="capture-processing" role="status">{captureCopy.processing}</p>}
 
@@ -70,7 +120,7 @@ export function OptionalReview({ snapshot, controller, voice }: OptionalReviewPr
               label={captureCopy.labels[field]}
               englishLabel={captureCopy.englishLabels[field]}
               state={value.state}
-              onEdit={() => { controller.editField(field, context); }}
+              onEdit={() => { stopAutoAdvance(); controller.editField(field, context); }}
             >
               <OptionalFindings field={field} value={value} />
               {field === 'medicinesGiven' && value.state === 'missing' && snapshot.editingField !== field && (
@@ -108,7 +158,7 @@ export function OptionalReview({ snapshot, controller, voice }: OptionalReviewPr
       <NotesEditor
         notes={engine.visit.notes}
         text={draftNotes}
-        onTextChange={(value) => setNoteDraft({ key: noteKey, text: value })}
+        onTextChange={(value) => { stopAutoAdvance(); setNoteDraft({ key: noteKey, text: value }); }}
         context={context}
         controller={controller}
         editable={interactive}
@@ -121,6 +171,7 @@ export function OptionalReview({ snapshot, controller, voice }: OptionalReviewPr
         <PrimaryButton
           disabled={!interactive}
           onClick={() => {
+            setCancelledSession(context.sessionId);
             if (draftNotes !== engine.visit.notes) controller.editNotes(draftNotes, context);
             controller.continue(context);
           }}

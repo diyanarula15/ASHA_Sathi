@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/app/App';
 import { resolveDirectBeneficiaryUtterance } from '../../src/domain/assistantCore';
+import { interpretConfirmationResponse } from '../../src/domain/confirmation';
 import { createVisitController } from '../../src/features/visit-workflow/controller';
 import { createVoiceCapture } from '../../src/features/voice/voiceCapture';
 import { createBeneficiaries } from '../../src/fixtures/beneficiaries';
@@ -25,13 +26,17 @@ import {
   ASSISTANT_HANDOFF_TTS_MAX_MS,
   CAPTURE_AUTO_ARM_MS,
   CONFIRMATION_AUTO_ARM_MS,
+  CONFIRMATION_TTS_MAX_WAIT_MS,
+  EXTRACTED_HANDOFF_MS,
+  OPTIONAL_HANDOFF_MS,
   isHandsFreeVoiceEnabled,
   setHandsFreeVoiceEnabled,
 } from '../../src/services/speech/handsFree';
+import { SpeechSynthesisFailure } from '../../src/services/speech/synthesis';
 
 function createControlledVoice(options?: {
   initialConsentGranted?: boolean;
-  speakMode?: 'instant' | 'manual' | 'hang';
+  speakMode?: 'instant' | 'manual' | 'hang' | 'fail';
 }) {
   const repository = createLocalVisitRepository({ clock: fixedClock });
   const controller = createVisitController({ clock: fixedClock, persistence: repository });
@@ -79,6 +84,7 @@ function createControlledVoice(options?: {
     getVoices: () => [{ id: 'hi', language: 'hi-IN', name: 'Hindi' }],
     speak: vi.fn(() => {
       if (options?.speakMode === 'hang') return new Promise<void>(() => {});
+      if (options?.speakMode === 'fail') return Promise.reject(new SpeechSynthesisFailure('HINDI_VOICE_UNAVAILABLE'));
       if (options?.speakMode === 'manual') {
         return new Promise<void>((resolve) => { pendingSpeakResolve = resolve; });
       }
@@ -503,6 +509,148 @@ describe('Hands-Free Voice-to-Visit Automation', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 600); });
     expect(h.startedContexts).toEqual(['confirmation']);
     expect(screen.queryByTestId('confirmation-autoarm')).not.toBeInTheDocument();
+  });
+
+  it('keeps the entire 1-tap visit hands-free from Assistant through ExtractedReview, Confirmation, Correction, and OptionalReview to FinalReview', async () => {
+    vi.useFakeTimers();
+    const h = createControlledVoice();
+    render(<App clock={fixedClock} repository={h.repository} controller={h.controller} voice={h.voice} synthesis={h.synthesis} />);
+
+    // 1 tap: open Assistant -> auto-listen -> speak patient name -> auto-open Capture -> auto-arm mic
+    fireEvent.click(screen.getByRole('button', { name: p0Copy.assistant.title }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_AUTO_LISTEN_MS + 20); });
+    await act(async () => { h.emitFinal('मीना देवी'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(ASSISTANT_HANDOFF_MS + 50); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPTURE_AUTO_ARM_MS + 50); });
+    expect(h.startedContexts).toEqual(['assistant', 'visit_summary']);
+
+    // Speak clinical summary -> lands on ExtractedReview with cancellable hands-free handoff
+    await act(async () => {
+      h.emitFinal('सात महीने, BP 148 by 96, सिर दर्द है, IFA दे दिया, एक हफ्ते बाद अगली जाँच');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: 'निकाली गई जानकारी' })).toBeVisible();
+    expect(screen.getByTestId('extracted-handoff')).toBeVisible();
+
+    // Auto-advances into Confirmation (BP) with visible hands-free toggle ON
+    await act(async () => { await vi.advanceTimersByTimeAsync(EXTRACTED_HANDOFF_MS + 50); });
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.bp })).toBeVisible();
+    expect(screen.getByTestId('confirmation-handsfree-toggle')).toHaveAttribute('aria-checked', 'true');
+
+    // Auto-arms BP confirmation -> say "नहीं" -> CorrectionScreen auto-arms hands-free mic!
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 40); });
+    expect(h.startedContexts).toEqual(['assistant', 'visit_summary', 'confirmation']);
+    await act(async () => {
+      h.emitFinal('नहीं');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: confirmationHi.invalidBP })).toBeVisible();
+    expect(screen.getByTestId('correction-handsfree-toggle')).toHaveAttribute('aria-checked', 'true');
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 40); });
+    expect(h.startedContexts).toEqual(['assistant', 'visit_summary', 'confirmation', 'bp']);
+
+    // Speak corrected BP hands-free -> returns to Confirmation for BP -> auto-arms -> confirm all 3 fields
+    await act(async () => {
+      h.emitFinal('BP 140 by 92');
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.bp })).toBeVisible();
+
+    for (const expectedHeading of [
+      confirmationHi.fieldLabels.bp,
+      confirmationHi.fieldLabels.monthsPregnant,
+      confirmationHi.fieldLabels.followUpDate,
+    ]) {
+      expect(screen.getByRole('heading', { name: expectedHeading })).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 40); });
+      await act(async () => {
+        h.emitFinal('हा');
+        await Promise.resolve();
+      });
+    }
+
+    // Lands on OptionalReview with cancellable hands-free handoff -> glides to FinalReview (never auto-saves!)
+    expect(screen.getByRole('heading', { name: reviewCopy.optionalHeading })).toBeVisible();
+    expect(screen.getByTestId('optional-handoff')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(OPTIONAL_HANDOFF_MS + 50); });
+    expect(screen.getByRole('heading', { name: reviewCopy.finalHeading })).toBeVisible();
+    // Safety invariant: all 4 mandatory checkboxes remain unchecked and visit is NOT auto-saved.
+    for (const checkbox of screen.getAllByRole('checkbox')) {
+      expect(checkbox).not.toBeChecked();
+    }
+    expect(h.repository.getSnapshot()?.savedVisits).toHaveLength(0);
+  });
+
+  it('keeps ConfirmationScreen hands-free even when browser Hindi TTS is unavailable or hangs silently', async () => {
+    vi.useFakeTimers();
+
+    // Case A: TTS fails immediately with HINDI_VOICE_UNAVAILABLE -> still auto-arms confirmation mic!
+    const failing = createControlledVoice({ speakMode: 'fail' });
+    const ui = render(
+      <App clock={fixedClock} repository={failing.repository} controller={failing.controller} voice={failing.voice} synthesis={failing.synthesis} />,
+    );
+    fireEvent.click(document.querySelector('button[data-beneficiary-id="P04"]')!);
+    fireEvent.click(screen.getByText(captureCopy.manualSectionTitle));
+    fireEvent.change(screen.getByLabelText(captureCopy.transcriptLabel), {
+      target: { value: 'सात महीने, BP 120 by 80, एक हफ्ते बाद अगली जाँच' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: captureCopy.submit }));
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: captureCopy.continue }));
+    expect(screen.getByRole('heading', { name: confirmationHi.fieldLabels.bp })).toBeVisible();
+
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText(confirmationHi.writtenFallback)).toBeVisible();
+    expect(screen.getByTestId('confirmation-autoarm')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 30); });
+    expect(failing.startedContexts).toEqual(['confirmation']);
+    ui.unmount();
+    window.localStorage.clear();
+
+    // Case B: TTS hangs silently (Chrome onend bug) -> recovers at CONFIRMATION_TTS_MAX_WAIT_MS and auto-arms!
+    const hanging = createControlledVoice({ speakMode: 'hang' });
+    render(
+      <App clock={fixedClock} repository={hanging.repository} controller={hanging.controller} voice={hanging.voice} synthesis={hanging.synthesis} />,
+    );
+    fireEvent.click(document.querySelector('button[data-beneficiary-id="P04"]')!);
+    fireEvent.click(screen.getByText(captureCopy.manualSectionTitle));
+    fireEvent.change(screen.getByLabelText(captureCopy.transcriptLabel), {
+      target: { value: 'सात महीने, BP 120 by 80, एक हफ्ते बाद अगली जाँच' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: captureCopy.submit }));
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: captureCopy.continue }));
+    expect(screen.getByTestId('confirmation-speaking')).toBeVisible();
+    expect(hanging.startedContexts).toEqual([]);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_TTS_MAX_WAIT_MS + 20); });
+    expect(screen.getByTestId('confirmation-autoarm')).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 30); });
+    expect(hanging.startedContexts).toEqual(['confirmation']);
+
+    // Inline toggle on ConfirmationScreen turns Hands-Free OFF and back ON cleanly (re-arming the current prompt).
+    const inlineToggle = screen.getByTestId('confirmation-handsfree-toggle');
+    expect(inlineToggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(inlineToggle);
+    expect(inlineToggle).toHaveAttribute('aria-checked', 'false');
+    expect(isHandsFreeVoiceEnabled()).toBe(false);
+    await act(async () => { hanging.emitFinal('शायद'); await Promise.resolve(); });
+    fireEvent.click(inlineToggle);
+    expect(inlineToggle).toHaveAttribute('aria-checked', 'true');
+    expect(isHandsFreeVoiceEnabled()).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(CONFIRMATION_AUTO_ARM_MS + 30); });
+    expect(hanging.startedContexts).toEqual(['confirmation', 'confirmation']);
+
+    // Verify Whisper Devanagari confirmation variants & conflict guard.
+    expect(interpretConfirmationResponse('हा')).toBe('yes');
+    expect(interpretConfirmationResponse('हाँ जी सही है')).toBe('yes');
+    expect(interpretConfirmationResponse('बिल्कुल सही है')).toBe('yes');
+    expect(interpretConfirmationResponse('नही है')).toBe('no');
+    expect(interpretConfirmationResponse('हा नहीं')).toBe('ambiguous');
   });
 
   it('formats and shares/copies structured visit handoff summary on SessionReceipt and VisitHistory (flagged + fallback + EN)', async () => {

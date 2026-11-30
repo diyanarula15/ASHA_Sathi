@@ -64,6 +64,9 @@ export const confirmationHi = {
   inputMode: 'लिखकर सुधार',
   keypadMode: 'अंकों से सुधार',
   handsFreeArming: 'माइक शुरू हो रहा है — “हाँ” या “नहीं” बोलें',
+  handsFreeSpeaking: 'सहायक पढ़ रहा है… फिर “हाँ” या “नहीं” बोलें',
+  handsFreeCorrectionArming: 'माइक शुरू हो रहा है — सही जानकारी बोलें',
+  handsFreeCorrectionSpeaking: 'सहायक पूछ रहा है… फिर सही जानकारी बोलें',
   handsFreeStop: 'रुकें',
 } as const;
 
@@ -131,5 +134,8 @@ registerCopy(confirmationHi, {
   inputMode: 'Correct by typing',
   keypadMode: 'Correct with number pad',
   handsFreeArming: 'Starting mic — say “Yes” or “No”',
+  handsFreeSpeaking: 'Assistant reading… then say “Yes” or “No”',
+  handsFreeCorrectionArming: 'Starting mic — speak the right detail',
+  handsFreeCorrectionSpeaking: 'Assistant asking… then speak the right detail',
   handsFreeStop: 'Stop',
 });

@@ -33,6 +33,8 @@ export const reviewCopy = {
     ],
   } as Readonly<Record<OptionalField, ReadonlyArray<{ id: string; label: string; phrase: string; exclusive?: boolean }>>>,
   continue: 'आगे बढ़ें — अंतिम जाँच',
+  handsFreeOptionalBanner: 'हैंड्स-फ़्री सहायक · अंतिम जाँच खुल रही है…',
+  handsFreeCancel: 'रुकें',
   optionalUnresolved: 'अस्पष्ट जानकारी साफ़ करें या ‘पता नहीं’ चुनें।',
 
   finalStep: 'चरण 3 / 3 · अंतिम जाँच',
@@ -101,6 +103,8 @@ registerCopy(reviewCopy, {
     ],
   },
   continue: 'Continue — final check',
+  handsFreeOptionalBanner: 'Hands-free assistant · opening final check…',
+  handsFreeCancel: 'Stop',
   optionalUnresolved: 'Clear unclear items or choose “Not sure”.',
   finalStep: 'Step 3 / 3 · Final check',
   finalHeading: 'Final check',

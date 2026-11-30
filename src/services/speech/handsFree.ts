@@ -12,8 +12,14 @@ export const ASSISTANT_HANDOFF_MS = 1400;
 export const ASSISTANT_HANDOFF_TTS_MAX_MS = 3200;
 /** Echo-tail buffer after landing on Capture before auto-arming the clinical-note mic. */
 export const CAPTURE_AUTO_ARM_MS = 650;
-/** Echo-tail buffer after Confirmation read-back TTS ends before auto-arming the yes/no mic. */
+/** Brief visual verification delay on ExtractedReview before hands-free enters Confirmation. */
+export const EXTRACTED_HANDOFF_MS = 1800;
+/** Echo-tail buffer after Confirmation/Correction read-back TTS ends before auto-arming the mic. */
 export const CONFIRMATION_AUTO_ARM_MS = 550;
+/** Maximum wait for Confirmation/Correction TTS readback before cancelling hung speech and arming the mic. */
+export const CONFIRMATION_TTS_MAX_WAIT_MS = 5500;
+/** Brief visual verification delay on OptionalReview before hands-free opens FinalReview (when zero clarifications remain). */
+export const OPTIONAL_HANDOFF_MS = 2200;
 
 let cachedEnabled: boolean | null = null;
 const listeners = new Set<() => void>();

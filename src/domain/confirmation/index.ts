@@ -517,24 +517,29 @@ export function interpretConfirmationResponse(text: string): 'yes' | 'no' | 'amb
   if (/[?？]\s*$/u.test(text.trim())) return 'none';
   const response = normalizeText(text).replace(/[.,!?।]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!response) return 'none';
-  const yes = /(?:^|\s)(?:haan|han|ha|हाँ|हां|yes|sahi|सही|theek|thik|ठीक|correct|ok|okay)(?:\s|$)/u.test(response);
-  const no = /(?:^|\s)(?:nahin|nahi|na|नहीं|नही|ना|no|galat|गलत|wrong)(?:\s|$)/u.test(response);
+  const yes = /(?:^|\s)(?:haan|han|ha|हाँ|हां|हा|हँ|हाँजी|हांजी|yes|sahi|सही|theek|thik|ठीक|correct|ok|okay|bilkul|बिल्कुल)(?:\s|$)/u.test(response);
+  const no = /(?:^|\s)(?:nahin|nahi|na|नहीं|नही|नहि|ना|no|galat|गलत|wrong)(?:\s|$)/u.test(response);
   if (yes && no) return 'ambiguous';
   const acceptedYes = [
-    'haan', 'han', 'ha', 'हाँ', 'हां', 'yes', 'ji', 'जी',
+    'haan', 'han', 'ha', 'हाँ', 'हां', 'हा', 'हँ', 'हाँजी', 'हांजी', 'yes', 'ji', 'जी',
     'haan haan', 'हाँ हाँ', 'हां हां', 'han han',
     'ji haan', 'ji han', 'जी हाँ', 'जी हां', 'haan ji', 'han ji', 'हाँ जी', 'हां जी',
     'ji haan sahi hai', 'ji han sahi hai', 'जी हाँ सही है', 'जी हां सही है',
+    'haan ji sahi hai', 'han ji sahi hai', 'हाँ जी सही है', 'हां जी सही है',
+    'ji haan theek hai', 'ji han theek hai', 'जी हाँ ठीक है', 'जी हां ठीक है',
     'ji sahi hai', 'जी सही है', 'ji theek hai', 'जी ठीक है',
-    'haan sahi hai', 'हाँ सही है', 'हां सही है', 'sahi hai', 'सही है',
-    'theek hai', 'thik hai', 'ठीक है', 'haan theek hai', 'हाँ ठीक है', 'हां ठीक है',
-    'correct', 'ok', 'okay', 'बिल्कुल सही', 'bilkul sahi',
+    'haan sahi hai', 'हाँ सही है', 'हां सही है', 'हाँ सही', 'हां सही', 'sahi hai', 'सही है', 'सही', 'सही है जी',
+    'theek hai', 'thik hai', 'ठीक है', 'ठीक', 'ठीक है जी', 'haan theek hai', 'हाँ ठीक है', 'हां ठीक है', 'हाँ ठीक', 'हां ठीक',
+    'यह सही है', 'हाँ यह सही है', 'हां यह सही है',
+    'correct', 'yes correct', 'yes it is', 'correct hai', 'ok', 'okay', 'ok hai', 'okay hai',
+    'बिल्कुल', 'बिल्कुल सही', 'बिल्कुल सही है', 'जी बिल्कुल', 'हाँ बिल्कुल', 'bilkul', 'bilkul sahi', 'bilkul sahi hai',
   ];
   const acceptedNo = [
-    'nahin', 'nahi', 'na', 'नहीं', 'नही', 'ना', 'no',
-    'ji nahi', 'ji nahin', 'जी नहीं', 'जी नही', 'nahi nahi', 'नहीं नहीं',
-    'galat hai', 'गलत है', 'nahi galat hai', 'nahin galat hai', 'नहीं गलत है', 'नही गलत है',
-    'wrong', 'बदलें', 'नहीं बदलें', 'nahi badlen',
+    'nahin', 'nahi', 'na', 'नहीं', 'नही', 'नहि', 'ना', 'no',
+    'ji nahi', 'ji nahin', 'जी नहीं', 'जी नही', 'जी ना', 'नहीं जी', 'नही जी', 'ना जी',
+    'nahi nahi', 'नहीं नहीं', 'नहीं है', 'नही है',
+    'galat hai', 'गलत है', 'गलत', 'nahi galat hai', 'nahin galat hai', 'नहीं गलत है', 'नही गलत है', 'नहीं गलत',
+    'wrong', 'no wrong', 'बदलें', 'नहीं बदलें', 'nahi badlen', 'बदलो', 'बदलना है', 'no change',
   ];
   if (acceptedYes.includes(response)) return 'yes';
   if (acceptedNo.includes(response)) return 'no';

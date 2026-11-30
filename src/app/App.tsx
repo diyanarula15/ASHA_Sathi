@@ -123,6 +123,7 @@ export default function App({
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantConsent, setAssistantConsent] = useState(false);
   const [pendingAutoArm, setPendingAutoArm] = useState<{ beneficiaryId: string; token: number } | null>(null);
+  const [handsFreeSessionId, setHandsFreeSessionId] = useState<string | null>(null);
   const autoArmSeqRef = useRef(0);
   const consumeAutoArm = useCallback((token: number) => {
     setPendingAutoArm((cur) => (cur?.token === token ? null : cur));
@@ -237,6 +238,7 @@ export default function App({
   const goToday = () => {
     stopSpeech();
     setPendingAutoArm(null);
+    setHandsFreeSessionId(null);
     setAssistantOpen(false);
     setDetailId(null);
     if (workflow.phase === 'finalized') controller.closeReceipt();
@@ -254,6 +256,7 @@ export default function App({
       setPendingAutoArm(
         canQueueAutoArm ? { beneficiaryId: id, token: ++autoArmSeqRef.current } : null,
       );
+      setHandsFreeSessionId(canQueueAutoArm ? (controller.getSnapshot().context?.sessionId ?? null) : null);
       return;
     }
     if (engine) {
@@ -267,6 +270,7 @@ export default function App({
       setPendingAutoArm(
         canQueueAutoArm ? { beneficiaryId: id, token: ++autoArmSeqRef.current } : null,
       );
+      setHandsFreeSessionId(canQueueAutoArm ? (controller.getSnapshot().context?.sessionId ?? null) : null);
     }
   };
   const startCorrectionTask = (visit: Visit, request: CorrectionRequest) => {
@@ -309,6 +313,7 @@ export default function App({
   const confirmAction = () => {
     stopSpeech();
     setPendingAutoArm(null);
+    setHandsFreeSessionId(null);
     setAssistantOpen(false);
     if (actionDialog === 'reset') {
       runner?.cancel();
@@ -408,12 +413,21 @@ export default function App({
           onAllow={() => { if (workflow.context) controller.consent('granted', workflow.context); }}
           onDecline={() => { setAssistantConsent(false); if (workflow.context) controller.consent('declined', workflow.context); }}
         />;
-      case 'extracted': return <ExtractedReview {...props} />;
+      case 'extracted': return <ExtractedReview
+        {...props}
+        handsFreeAutoAdvance={handsFreeSessionId !== null && handsFreeSessionId === workflow.context?.sessionId}
+        onCancelHandsFree={() => setHandsFreeSessionId(null)}
+      />;
       case 'confirming': return <ConfirmationScreen {...props} synthesis={voiceSynthesis} voice={voice} />;
       case 'correcting':
       case 'asking_missing':
       case 'manual_field_entry': return <CorrectionScreen {...props} voice={voice} />;
-      case 'reviewing_optional': return <OptionalReview {...props} voice={voice} />;
+      case 'reviewing_optional': return <OptionalReview
+        {...props}
+        voice={voice}
+        handsFreeAutoAdvance={handsFreeSessionId !== null && handsFreeSessionId === workflow.context?.sessionId}
+        onCancelHandsFree={() => setHandsFreeSessionId(null)}
+      />;
       case 'review':
       case 'finalizing': return <FinalReview
         {...props}
@@ -602,13 +616,13 @@ export default function App({
           {profile && <section className="settings-section profile-row" aria-label={hi.signedInAs}>
             <span className="bc-avatar" aria-hidden="true">{profile.name.charAt(0)}</span>
             <span className="profile-text"><strong>{profile.name}</strong><span className="small muted">{hi.ashaId} {profile.ashaId}</span></span>
-            <button type="button" className="button button--secondary profile-signout" onClick={() => { setPendingAutoArm(null); setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
+            <button type="button" className="button button--secondary profile-signout" onClick={() => { setPendingAutoArm(null); setHandsFreeSessionId(null); setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.suspend(); signOut(); }}>{hi.signOut}</button>
           </section>}
           <Settings simulatedOffline={simulatedOffline} onToggleOffline={toggleOffline} settingsWriteFailed={settingsWriteFailed}
             pendingSync={persisted?.outbox.length} capabilities={capabilities} consent={effectiveVoiceConsent}
             vocabulary={activeVocabulary} beneficiaries={beneficiaries} repository={repository} voice={voice}
             onGrantConsent={grantAssistantConsent}
-            onRevoke={() => { setPendingAutoArm(null); setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.revokeConsent(); }} onAnm={() => { setPendingAutoArm(null); setAssistantOpen(false); stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
+            onRevoke={() => { setPendingAutoArm(null); setHandsFreeSessionId(null); setAssistantConsent(false); setAssistantOpen(false); stopSpeech(); controller.revokeConsent(); }} onAnm={() => { setPendingAutoArm(null); setHandsFreeSessionId(null); setAssistantOpen(false); stopSpeech(); controller.suspend(); setPage('anm'); }} onReset={() => openAction('reset')} />
         </>}
         {page === 'anm' && (repository && persisted
           ? <AnmDashboard repository={repository} snapshot={persisted} onReturn={() => { stopSpeech(); setPage('today'); }} onReset={() => openAction('reset')} />
@@ -631,6 +645,9 @@ export default function App({
             setPage('visit');
             if (nextAction.autoArmMic) {
               setPendingAutoArm({ beneficiaryId: beneficiary.id, token: ++autoArmSeqRef.current });
+              setHandsFreeSessionId(controller.getSnapshot().context?.sessionId ?? null);
+            } else {
+              setHandsFreeSessionId(null);
             }
           }
         } else if (nextAction.kind === 'correction') {

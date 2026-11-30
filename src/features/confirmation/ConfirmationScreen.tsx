@@ -4,10 +4,16 @@ import { Icon } from '../../components/Icon';
 import { formatDate } from '../../i18n';
 import { confirmationHi as copy } from '../../i18n/confirmation';
 import { hindiOf } from '../../i18n/locale';
+import { p0Copy } from '../../i18n/p0';
 import { voiceCopy } from '../../i18n/voice';
 import { formatBPReadback, formatDateReadback, formatMonthsReadback } from '../../domain/language/numberToWords';
 import type { SpeechSynthesisProvider } from '../../services/speech/contracts';
-import { CONFIRMATION_AUTO_ARM_MS, useHandsFreeVoice } from '../../services/speech/handsFree';
+import {
+  CONFIRMATION_AUTO_ARM_MS,
+  CONFIRMATION_TTS_MAX_WAIT_MS,
+  setHandsFreeVoiceEnabled,
+  useHandsFreeVoice,
+} from '../../services/speech/handsFree';
 import { createBrowserSpeechSynthesis, SpeechSynthesisFailure } from '../../services/speech/synthesis';
 import { MicControl } from '../voice/MicControl';
 import type { VoiceCapture, VoiceCaptureState } from '../voice/contracts';
@@ -23,6 +29,8 @@ type Props = {
 
 const subscribeNoop = () => () => {};
 const noVoiceState = (): VoiceCaptureState | null => null;
+const BUSY_RETRY_MS = 180;
+const MAX_BUSY_RETRIES = 6;
 
 export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: Props) {
   const provider = useMemo(() => synthesis ?? createBrowserSpeechSynthesis(), [synthesis]);
@@ -37,10 +45,12 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
   const playbackGeneration = useRef(0);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ttsCeilingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const armedPromptIdRef = useRef<string | null>(null);
   const cancelledAutoArmPromptRef = useRef<string | null>(null);
   const [playbackUnavailable, setPlaybackUnavailable] = useState(false);
   const [responding, setResponding] = useState(false);
+  const [speakingPromptId, setSpeakingPromptId] = useState<string | null>(null);
   const [autoArmingPromptId, setAutoArmingPromptId] = useState<string | null>(null);
   const [typedAnswer, setTypedAnswer] = useState<{ promptId: string; text: string } | null>(null);
 
@@ -89,52 +99,107 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
     }
   }, []);
 
+  const clearTtsCeiling = useCallback(() => {
+    if (ttsCeilingTimerRef.current !== undefined) {
+      clearTimeout(ttsCeilingTimerRef.current);
+      ttsCeilingTimerRef.current = undefined;
+    }
+  }, []);
+
+  const scheduleAutoArm = useCallback((targetPromptId: string, generation: number, busyRetriesLeft = MAX_BUSY_RETRIES) => {
+    if (generation !== playbackGeneration.current || document.hidden) return;
+    if (!handsFreeRef.current || !voice) return;
+    if (armedPromptIdRef.current === targetPromptId || cancelledAutoArmPromptRef.current === targetPromptId) return;
+    const currentVoice = voice.getState();
+    if (currentVoice.availability !== 'available') return;
+    if (voice.isBusy?.()) {
+      if (busyRetriesLeft <= 0) return;
+      clearArmTimer();
+      armTimerRef.current = setTimeout(() => {
+        armTimerRef.current = undefined;
+        scheduleAutoArm(targetPromptId, generation, busyRetriesLeft - 1);
+      }, BUSY_RETRY_MS);
+      return;
+    }
+
+    // Show subtle pre-roll banner during the echo-tail silence buffer, then arm the mic once.
+    setAutoArmingPromptId(targetPromptId);
+    clearArmTimer();
+    armTimerRef.current = setTimeout(() => {
+      armTimerRef.current = undefined;
+      setAutoArmingPromptId((cur) => (cur === targetPromptId ? null : cur));
+      if (generation !== playbackGeneration.current || document.hidden) return;
+      if (!handsFreeRef.current) return;
+      if (armedPromptIdRef.current === targetPromptId || cancelledAutoArmPromptRef.current === targetPromptId) return;
+      const activePrompt = promptRef.current;
+      if (!activePrompt || activePrompt.promptId !== targetPromptId) return;
+      if (voice.getState().availability !== 'available') return;
+      if (voice.isBusy?.()) {
+        if (busyRetriesLeft > 0) scheduleAutoArm(targetPromptId, generation, busyRetriesLeft - 1);
+        return;
+      }
+      armedPromptIdRef.current = targetPromptId;
+      voice.start({ kind: 'confirmation', prompt: activePrompt });
+    }, CONFIRMATION_AUTO_ARM_MS);
+  }, [clearArmTimer, voice]);
+
   // Cancel any pending auto-arm immediately if the user manually starts the mic or disables hands-free.
   useEffect(() => {
     if (voiceActive || !handsFree) {
       clearArmTimer();
+      clearTtsCeiling();
       if (voiceActive && promptId) {
         armedPromptIdRef.current = promptId;
       }
     }
-  }, [clearArmTimer, handsFree, promptId, voiceActive]);
+  }, [clearArmTimer, clearTtsCeiling, handsFree, promptId, voiceActive]);
 
   const replay = useCallback(() => {
     if (!sessionId || !spoken || !promptId || document.hidden) return;
     clearArmTimer();
+    clearTtsCeiling();
     setAutoArmingPromptId(null);
     const generation = ++playbackGeneration.current;
     setPlaybackUnavailable(false);
+    setSpeakingPromptId(promptId);
+
+    let settled = false;
+    const finishAndArm = (failed: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTtsCeiling();
+      if (generation !== playbackGeneration.current || document.hidden) return;
+      setSpeakingPromptId((cur) => (cur === promptId ? null : cur));
+      if (failed) setPlaybackUnavailable(true);
+      scheduleAutoArm(promptId, generation);
+    };
+
+    // Guard against Chrome speechSynthesis silently hanging without firing onend.
+    if (handsFreeRef.current && voice) {
+      ttsCeilingTimerRef.current = setTimeout(() => {
+        ttsCeilingTimerRef.current = undefined;
+        if (settled || generation !== playbackGeneration.current || document.hidden) return;
+        settled = true;
+        setSpeakingPromptId((cur) => (cur === promptId ? null : cur));
+        provider.cancel();
+        scheduleAutoArm(promptId, generation);
+      }, CONFIRMATION_TTS_MAX_WAIT_MS);
+    }
+
     provider.speak({ sessionId, language: 'hi-IN', text: spoken }).then(
       () => {
-        if (generation !== playbackGeneration.current || document.hidden) return;
-        if (!handsFreeRef.current || !voice) return;
-        if (armedPromptIdRef.current === promptId || cancelledAutoArmPromptRef.current === promptId) return;
-        const currentVoice = voice.getState();
-        if (currentVoice.availability !== 'available' || voice.isBusy?.()) return;
-
-        // Show subtle pre-roll banner during the echo-tail silence buffer, then arm the mic once.
-        setAutoArmingPromptId(promptId);
-        armTimerRef.current = setTimeout(() => {
-          armTimerRef.current = undefined;
-          setAutoArmingPromptId((cur) => (cur === promptId ? null : cur));
-          if (generation !== playbackGeneration.current || document.hidden) return;
-          if (!handsFreeRef.current) return;
-          if (armedPromptIdRef.current === promptId || cancelledAutoArmPromptRef.current === promptId) return;
-          const activePrompt = promptRef.current;
-          if (!activePrompt || activePrompt.promptId !== promptId) return;
-          if (voice.getState().availability !== 'available' || voice.isBusy?.()) return;
-          armedPromptIdRef.current = promptId;
-          voice.start({ kind: 'confirmation', prompt: activePrompt });
-        }, CONFIRMATION_AUTO_ARM_MS);
+        finishAndArm(false);
       },
       (error: unknown) => {
-        if (generation !== playbackGeneration.current) return;
+        if (settled || generation !== playbackGeneration.current) return;
+        clearTtsCeiling();
+        setSpeakingPromptId((cur) => (cur === promptId ? null : cur));
         if (error instanceof SpeechSynthesisFailure && error.code === 'CANCELLED') return;
-        setPlaybackUnavailable(true);
+        // Missing Hindi voice, blocked autoplay, or timeout must still keep hands-free mic active!
+        finishAndArm(true);
       },
     );
-  }, [clearArmTimer, promptId, provider, sessionId, spoken, voice]);
+  }, [clearArmTimer, clearTtsCeiling, promptId, provider, scheduleAutoArm, sessionId, spoken, voice]);
 
   useEffect(() => {
     if (!promptId) return;
@@ -144,6 +209,8 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
     const hide = () => {
       if (!document.hidden) return;
       clearArmTimer();
+      clearTtsCeiling();
+      setSpeakingPromptId(null);
       setAutoArmingPromptId(null);
       playbackGeneration.current += 1;
       provider.cancel();
@@ -151,23 +218,27 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
     document.addEventListener('visibilitychange', hide);
     return () => {
       clearArmTimer();
+      clearTtsCeiling();
       playbackGeneration.current += 1;
       provider.cancel();
       document.removeEventListener('visibilitychange', hide);
     };
-  }, [clearArmTimer, promptId, provider, replay]);
+  }, [clearArmTimer, clearTtsCeiling, promptId, provider, replay]);
 
   useEffect(() => () => {
     clearTimeout(feedbackTimer.current);
     clearArmTimer();
-  }, [clearArmTimer]);
+    clearTtsCeiling();
+  }, [clearArmTimer, clearTtsCeiling]);
 
   if (!prompt || !words) return null;
 
   const cancelAutoArm = () => {
     clearArmTimer();
+    clearTtsCeiling();
     cancelledAutoArmPromptRef.current = prompt.promptId;
     setAutoArmingPromptId(null);
+    setSpeakingPromptId(null);
   };
 
   const respond = (response: string) => {
@@ -182,8 +253,31 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
     }
   };
 
+  const toggleHandsFree = () => {
+    const next = !handsFree;
+    handsFreeRef.current = next;
+    setHandsFreeVoiceEnabled(next);
+    if (!next) {
+      cancelAutoArm();
+      return;
+    }
+    cancelledAutoArmPromptRef.current = null;
+    armedPromptIdRef.current = null;
+    if (!voiceActive && speakingPromptId !== prompt.promptId) {
+      scheduleAutoArm(prompt.promptId, playbackGeneration.current);
+    }
+  };
+
   const showAutoArmBanner = Boolean(
     autoArmingPromptId === prompt.promptId
+    && handsFree
+    && voice
+    && voiceAvailable
+    && !voiceActive,
+  );
+  const showSpeakingBanner = Boolean(
+    !showAutoArmBanner
+    && speakingPromptId === prompt.promptId
     && handsFree
     && voice
     && voiceAvailable
@@ -193,6 +287,25 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
   return (
     <section className="confirmation-screen" aria-labelledby="confirmation-title">
       <p className="eyebrow">{copy.step}</p>
+      {voice && voiceAvailable && (
+        <div className="confirmation-handsfree-bar">
+          <button
+            type="button"
+            className={`confirmation-handsfree-pill${handsFree ? ' is-active' : ''}`}
+            role="switch"
+            aria-checked={handsFree}
+            aria-label={p0Copy.assistant.handsFreeLabel}
+            data-testid="confirmation-handsfree-toggle"
+            onClick={toggleHandsFree}
+          >
+            <span className="confirmation-handsfree-dot" aria-hidden="true" />
+            <span>{p0Copy.assistant.handsFreeLabel}</span>
+            <span className="confirmation-handsfree-state">
+              {handsFree ? p0Copy.assistant.handsFreeOn : p0Copy.assistant.handsFreeOff}
+            </span>
+          </button>
+        </div>
+      )}
       <h1 id="confirmation-title" ref={headingRef} tabIndex={-1}>{copy.fieldLabels[prompt.field]}</h1>
       <p className={prompt.field === 'bp' ? 'confirmation-value confirmation-value--bp' : 'confirmation-value'}>{display}</p>
       <p className="confirmation-readback" data-testid="confirmation-readback">{words}</p>
@@ -218,6 +331,15 @@ export function ConfirmationScreen({ snapshot, controller, synthesis, voice }: P
           {copy.change}
         </PrimaryButton>
       </div>
+      {showSpeakingBanner && (
+        <div className="confirmation-autoarm-banner confirmation-autoarm-banner--speaking" data-testid="confirmation-speaking" aria-live="polite">
+          <span className="confirmation-autoarm-dot" aria-hidden="true" />
+          <span className="confirmation-autoarm-text">{copy.handsFreeSpeaking}</span>
+          <button type="button" className="confirmation-autoarm-cancel" onClick={cancelAutoArm}>
+            {copy.handsFreeStop}
+          </button>
+        </div>
+      )}
       {showAutoArmBanner && (
         <div className="confirmation-autoarm-banner" data-testid="confirmation-autoarm" aria-live="polite">
           <span className="confirmation-autoarm-dot" aria-hidden="true" />
