@@ -2,6 +2,7 @@ node_modules
 dist
 qa
 design
+assets
 demo
 server
 docs
