@@ -1,5 +1,4 @@
 import { RECOGNITION_LIMITS, type LiveRecognizer, type RecognitionErrorCode, type RecordingEndReason, type RecordingSnapshot } from './contracts';
-import { restorePlaybackAudioSession, setBrowserAudioSessionType } from './audioSession';
 import { recordSpeechDiagnostic as diagnostic } from './diagnostics';
 import { checkLocalSpeech } from './localStatus';
 
@@ -65,27 +64,12 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
     s.stoppedTracks = true;
     s.stream.getTracks().forEach((track) => track.stop());
   }
-  function closeAudioMonitor(s: Session) {
-    clearInterval(s.meter);
-    s.meter = undefined;
-    s.source?.disconnect();
-    s.source = undefined;
-    if (s.audioContext) {
-      const ctx = s.audioContext;
-      s.audioContext = undefined;
-      void ctx.close().catch(() => undefined);
-    }
-  }
-  function stopAudioCapture(s: Session) {
-    closeAudioMonitor(s);
-    const hadOpenTracks = !s.stoppedTracks;
-    stopTracks(s);
-    if (hadOpenTracks) restorePlaybackAudioSession();
-  }
   function release(s: Session) {
     s.timers.forEach(clearTimeout);
-    clearInterval(s.tick);
-    stopAudioCapture(s);
+    clearInterval(s.tick); clearInterval(s.meter);
+    s.source?.disconnect();
+    if (s.audioContext) void s.audioContext.close().catch(() => undefined);
+    stopTracks(s);
     if (s.recorder) {
       s.recorder.ondataavailable = null; s.recorder.onstart = null;
       s.recorder.onstop = null; s.recorder.onerror = null;
@@ -110,9 +94,8 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
     if (!s.options.isOnline()) { fail(s, 'offline'); return; }
     s.sent = true;
     s.timers.forEach(clearTimeout); s.timers.length = 0;
-    // Release mic tracks + monitor AudioContext immediately before network transcription
-    // so iOS Safari/Chrome exits PlayAndRecord earpiece routing before TTS plays back.
-    stopAudioCapture(s);
+    stopTracks(s);
+    clearInterval(s.meter);
     emit(s, { status: 'stopping', soundDetected: null, audioLevel: 0 });
     if (active !== s) return;
     if (!s.bytes) { fail(s, 'no-speech'); return; }
@@ -205,7 +188,6 @@ export function createLocalRecognizer(deps: LocalRecognizerDependencies = {}): L
         soundDetected: null, elapsedMs: 0, runCount: 1, endReason: null, error: null, provider: 'local' },
     };
     active = s;
-    setBrowserAudioSessionType('play-and-record');
     emit(s);
     if (active !== s || s.snapshot.status !== 'connecting') return false;
     try {

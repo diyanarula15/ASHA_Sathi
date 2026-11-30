@@ -15,35 +15,6 @@ function readInitialEnabled(): boolean {
 
 let enabled = readInitialEnabled();
 let sharedCtx: AudioContext | null = null;
-let idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearIdleSuspendTimer(): void {
-  if (idleSuspendTimer !== null) {
-    clearTimeout(idleSuspendTimer);
-    idleSuspendTimer = null;
-  }
-}
-
-function scheduleIdleSuspend(delayMs = 450): void {
-  clearIdleSuspendTimer();
-  idleSuspendTimer = setTimeout(() => {
-    idleSuspendTimer = null;
-    if (sharedCtx && sharedCtx.state === 'running') {
-      void sharedCtx.suspend().catch(() => undefined);
-    }
-  }, delayMs);
-}
-
-/**
- * Suspend the shared earcon AudioContext before speech synthesis speaks so WebAudio
- * does not contend with AVSpeechSynthesizer on iOS Safari.
- */
-export function suspendEarconAudio(): void {
-  clearIdleSuspendTimer();
-  if (sharedCtx && sharedCtx.state === 'running') {
-    void sharedCtx.suspend().catch(() => undefined);
-  }
-}
 
 function notify(): void {
   listeners.forEach((listener) => listener());
@@ -150,7 +121,6 @@ export function playEarcon(kind: EarconKind): void {
         scheduleTone(ctx, 277.18, 0.09, 0.11, 0.05, 'triangle');    // C#4
         break;
     }
-    scheduleIdleSuspend();
   } catch {
     // Acoustic feedback is strictly optional; never disrupt recording or clinical flow.
   }
