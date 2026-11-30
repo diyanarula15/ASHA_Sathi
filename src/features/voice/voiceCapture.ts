@@ -4,6 +4,7 @@ import type { VocabularySnapshot } from '../../domain/types';
 import { MAX_RECOGNITION_HINTS, selectRecognitionHints } from '../../domain/vocabulary';
 import type { RecordingSnapshot, SpeechSynthesisProvider } from '../../services/speech/contracts';
 import type { RecognitionErrorCode } from '../../services/speech/contracts';
+import { restorePlaybackAudioSession, setBrowserAudioSessionType } from '../../services/speech/audioSession';
 import { recordSpeechDiagnostic as diagnostic } from '../../services/speech/diagnostics';
 import type { VisitSessionContext, VisitWorkflowSnapshot } from '../visit-workflow/contracts';
 import type {
@@ -428,6 +429,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       }
       const done = current;
       done.settled = true;
+      restorePlaybackAudioSession();
       if (snapshot.status !== 'cancelled') settle(done, snapshot);
       notify();
     };
@@ -487,6 +489,8 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     if (recognizer.isActive() || (current !== null && !current.settled) || (assistant !== null && !assistant.settled)) return false;
 
     synthesis.cancel();
+    // Speech leaves iOS in 'playback'; switch back before getUserMedia so capture is never refused or muted.
+    setBrowserAudioSessionType('play-and-record');
     sessionSequence += 1;
     const id = sessionSequence;
     const capturedVocabulary = cloneVocabularySnapshot(deps.getVocabulary?.());
@@ -500,6 +504,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
       if (!ENDED_STATUSES.has(snapshot.status)) return;
       session.settled = true;
       if (assistant === session) assistant = null;
+      restorePlaybackAudioSession();
       if (snapshot.error?.code === 'not-allowed') { sticky = 'permission-denied'; notify(); }
       if (snapshot.error?.code === 'audio-capture') { sticky = 'microphone-unavailable'; notify(); }
       if (snapshot.status === 'completed' && snapshot.finalText.trim()) {
@@ -575,6 +580,10 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     return synthesis.speak(options);
   }
 
+  function unlockSpeech() {
+    synthesis.unlock?.();
+  }
+
   controller.subscribe(() => {
     if (!current || current.settled) return;
     if (current.permissionPending) {
@@ -592,6 +601,8 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     if (!visit || recognizer.isActive() || (current !== null && !current.settled) || !isStillCurrent(context, snapshot)) return false;
 
     synthesis.cancel();
+    // Speech leaves iOS in 'playback'; switch back before getUserMedia so capture is never refused or muted.
+    setBrowserAudioSessionType('play-and-record');
     const target = targetOf(context, visit);
     if (target !== failureTarget) {
       failureTarget = target;
@@ -690,6 +701,7 @@ export function createVoiceCapture(deps: VoiceCaptureDependencies): VoiceCapture
     cancelAssistant,
     isBusy: () => recognizer.isActive() || (current !== null && !current.settled) || (assistant !== null && !assistant.settled),
     speak,
+    unlockSpeech,
     clearRecovered() {
       // Clears the offered text and the settled recording's context; an active recording is untouched.
       const settledContext = current?.settled === true;

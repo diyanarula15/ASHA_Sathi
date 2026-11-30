@@ -11,7 +11,7 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.wire-mic-halo { position: absolute; inset: 0; display: block; pointer-events: none; }
+.wire-mic-halo { position: absolute; inset: 0; display: block; aspect-ratio: 1 / 1; flex-shrink: 0; pointer-events: none; }
 .mic-control-ring { position: absolute; inset: 64px; border: 2px solid color-mix(in srgb, var(--color-accent) 65%, transparent); border-radius: 50%; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   .mic-control-ring { animation: mic-control-ring 1.8s var(--ease-out) infinite; }

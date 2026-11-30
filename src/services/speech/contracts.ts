@@ -31,6 +31,8 @@ export interface SpeechSynthesisProvider {
     voiceId?: string
   }): Promise<void>
   cancel(): void
+  /** Optional synchronous user-gesture unlock for mobile browsers (iOS Safari & iOS Chrome). */
+  unlock?(): void
 }
 
 /* ---------- Phase 4: live browser recognition (lead-owned contract) ---------- */

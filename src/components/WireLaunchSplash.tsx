@@ -139,24 +139,37 @@ export function WireLaunchSplash({ mode = 'launch', personName, onReveal, onDone
     let startedAt: number | null = null;
     let revealed = false;
     let finished = false;
-    let viewW = window.innerWidth;
-    let viewH = window.innerHeight;
+    let viewW = 1;
+    let viewH = 1;
+    let lastDpr = 0;
     let ink = '#1F1D1A';
     let accent = '#2F4BE8';
 
     const syncMetrics = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      viewW = window.innerWidth;
-      viewH = window.innerHeight;
-      canvas.width = Math.round(viewW * dpr);
-      canvas.height = Math.round(viewH * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const rect = canvas.getBoundingClientRect();
+      const nextW = rect.width > 1 ? rect.width : Math.max(1, window.innerWidth);
+      const nextH = rect.height > 1 ? rect.height : Math.max(1, window.innerHeight);
+      const targetPixelW = Math.max(1, Math.round(nextW * dpr));
+      const targetPixelH = Math.max(1, Math.round(nextH * dpr));
+      if (canvas.width !== targetPixelW || canvas.height !== targetPixelH || dpr !== lastDpr) {
+        viewW = nextW;
+        viewH = nextH;
+        lastDpr = dpr;
+        canvas.width = targetPixelW;
+        canvas.height = targetPixelH;
+        // Exact per-axis scale guarantees 1:1 square pixels even during iOS keyboard / Safari bar shifts.
+        ctx.setTransform(targetPixelW / viewW, 0, 0, targetPixelH / viewH, 0, 0);
+      }
       const css = getComputedStyle(canvas);
       ink = css.getPropertyValue('--color-ink').trim() || '#1F1D1A';
       accent = css.getPropertyValue('--color-accent').trim() || '#2F4BE8';
     };
     syncMetrics();
     window.addEventListener('resize', syncMetrics);
+    window.visualViewport?.addEventListener('resize', syncMetrics);
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncMetrics) : null;
+    resizeObserver?.observe(canvas);
 
     const finish = () => {
       if (finished) return;
@@ -215,6 +228,12 @@ export function WireLaunchSplash({ mode = 'launch', personName, onReveal, onDone
       // Wireframe fades out completely BEFORE veil reveals the underlying screen -> zero overlap!
       const wireFadeOut = zoomT > 0 ? Math.max(0, 1 - easeInOutCubic(clamp01((zoomT - 0.12) / 0.82))) : 1;
       const masterAlpha = easeOutQuart(bloomT) * wireFadeOut;
+
+      // Re-sync backing buffer if iOS Safari address bar or soft keyboard resized the fixed layer mid-flight.
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 1 && rect.height > 1 && (Math.abs(rect.width - viewW) >= 0.5 || Math.abs(rect.height - viewH) >= 0.5)) {
+        syncMetrics();
+      }
 
       ctx.clearRect(0, 0, viewW, viewH);
       if (masterAlpha > 0.005) {
@@ -358,7 +377,9 @@ export function WireLaunchSplash({ mode = 'launch', personName, onReveal, onDone
     rafId = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', syncMetrics);
+      window.visualViewport?.removeEventListener('resize', syncMetrics);
       window.removeEventListener('keydown', onKey);
     };
   }, [mode, visible]);

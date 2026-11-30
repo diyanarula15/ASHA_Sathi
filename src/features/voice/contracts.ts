@@ -52,6 +52,8 @@ export interface VoiceCapture {
   isBusy?(): boolean;
   /** Speak a prompt; stops any recording first so the app can never hear itself as an answer. */
   speak: SpeechSynthesisProvider['speak'];
+  /** Optional synchronous user-gesture unlock for mobile TTS (iOS Safari & iOS Chrome). */
+  unlockSpeech?(): void;
   clearRecovered(): void;
 }
 

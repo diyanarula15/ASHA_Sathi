@@ -34,6 +34,7 @@ import { p0Copy } from '../../i18n/p0';
 import { failureMessage } from '../../i18n/voice';
 import type { RecordingSnapshot } from '../../services/speech/contracts';
 import { playEarcon } from '../../services/speech/earcons';
+import { SpeechSynthesisFailure } from '../../services/speech/synthesis';
 import {
   ASSISTANT_AUTO_LISTEN_MS,
   ASSISTANT_CLARIFICATION_RELISTEN_MS,
@@ -150,6 +151,7 @@ export function VoiceAssistant(props: Props) {
   const [typedCommand, setTypedCommand] = useState('');
   const [heardText, setHeardText] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  const [speechBlocked, setSpeechBlocked] = useState(false);
   const [micMeta, setMicMeta] = useState<MicMeta | null>(null);
   const [handoff, setHandoff] = useState<ActiveHandoff | null>(null);
 
@@ -208,6 +210,7 @@ export function VoiceAssistant(props: Props) {
   const stopSpeech = useCallback(() => {
     speakIdRef.current += 1;
     setSpeaking(false);
+    setSpeechBlocked(false);
     voice.cancel();
   }, [voice]);
 
@@ -220,6 +223,7 @@ export function VoiceAssistant(props: Props) {
     clarificationRelistenedRef.current = false;
     speakIdRef.current += 1;
     setSpeaking(false);
+    setSpeechBlocked(false);
     setHandoff(null);
     setMicMeta(null);
     voice.cancelAssistant?.();
@@ -329,9 +333,22 @@ export function VoiceAssistant(props: Props) {
     if (!text?.trim()) return Promise.resolve();
     const speakId = ++speakIdRef.current;
     setSpeaking(true);
+    setSpeechBlocked(false);
     return Promise.resolve(voice.speak({ sessionId: `assistant-${reqId}`, language: 'hi-IN', text })).then(
-      () => { if (speakIdRef.current === speakId && isFresh(reqId, route, generation)) setSpeaking(false); },
-      () => { if (speakIdRef.current === speakId && isFresh(reqId, route, generation)) setSpeaking(false); },
+      () => {
+        if (speakIdRef.current === speakId && isFresh(reqId, route, generation)) {
+          setSpeaking(false);
+          setSpeechBlocked(false);
+        }
+      },
+      (error: unknown) => {
+        if (speakIdRef.current === speakId && isFresh(reqId, route, generation)) {
+          setSpeaking(false);
+          if (!(error instanceof SpeechSynthesisFailure && error.code === 'CANCELLED')) {
+            setSpeechBlocked(true);
+          }
+        }
+      },
     );
   }, [isFresh, voice]);
 
@@ -498,10 +515,10 @@ export function VoiceAssistant(props: Props) {
     if (!isFresh(reqId, route, generation)) return;
     clearAutomationTimers();
     setHandoff(null);
-    if (intent.kind === 'cancel') { invalidate(true); return; }
-    if (intent.kind === 'navigate') { invalidate(true); onNavigate(intent.destination); return; }
+    if (intent.kind === 'cancel') { if (source === 'voice') playEarcon('complete'); invalidate(true); return; }
+    if (intent.kind === 'navigate') { if (source === 'voice') playEarcon('complete'); invalidate(true); onNavigate(intent.destination); return; }
     if (intent.kind === 'request_review') {
-      if (inVisit && canRequestReview) { invalidate(true); onOpenReview(); return; }
+      if (inVisit && canRequestReview) { if (source === 'voice') playEarcon('complete'); invalidate(true); onOpenReview(); return; }
       setState({ phase: 'error', message: p0Copy.assistant.reviewUnavailable });
       return;
     }
@@ -826,6 +843,7 @@ export function VoiceAssistant(props: Props) {
   ) => {
     clearAutomationTimers();
     setHandoff(null);
+    setSpeechBlocked(false);
     const reqId = captured?.reqId ?? ++guardRef.current.reqId;
     const route = captured?.route ?? currentRoute;
     const generation = captured?.generation ?? sessionGeneration;
@@ -845,6 +863,7 @@ export function VoiceAssistant(props: Props) {
       applyParsedResult(rawText, trace.result, reqId, route, generation, source, priorClarification, activeVocabulary);
       return;
     }
+    if (source !== 'voice') voice.unlockSpeech?.();
     void preloadAssistantNluModel().then((artifact) => {
       if (!isFresh(reqId, route, generation)) return;
       const finalResult = artifact
@@ -854,7 +873,7 @@ export function VoiceAssistant(props: Props) {
     });
   }, [
     applyParsedResult, clearAutomationTimers, currentRoute, isFresh, sessionGeneration,
-    state.correctionChoices, state.matches, state.pendingIntentKind, state.phase, vocabulary,
+    state.correctionChoices, state.matches, state.pendingIntentKind, state.phase, vocabulary, voice,
   ]);
 
   const handleStartMic = useCallback(() => {
@@ -906,7 +925,8 @@ export function VoiceAssistant(props: Props) {
         if (!isFresh(reqId, route, generation)) return;
         guardRef.current.active = false;
         setMicMeta(null);
-        playEarcon('complete');
+        // Do not fire a WebAudio chime immediately before TTS playback — on iOS Safari/Chrome
+        // it can contend with AVSpeechSynthesizer; silent nav/cancel intents still chime in executeIntent.
         runCommand(text, 'voice', { reqId, route, generation, vocabulary: capturedVocabulary });
       },
     });
@@ -932,6 +952,7 @@ export function VoiceAssistant(props: Props) {
         className="assistant-trigger"
         disabled={disabled}
         onClick={() => {
+          voice.unlockSpeech?.();
           openedByUserRef.current = true;
           onOpen();
         }}
@@ -1025,6 +1046,7 @@ export function VoiceAssistant(props: Props) {
             <PrimaryButton
               variant="secondary"
               onClick={() => {
+                voice.unlockSpeech?.();
                 consentClickedRef.current = true;
                 onGrantConsent();
               }}
@@ -1256,7 +1278,10 @@ export function VoiceAssistant(props: Props) {
                 {hi.claim}
               </PrimaryButton>
             )}
-            {state.spokenHindi && !activeHandoff && (
+            {state.spokenHindi && speechBlocked && (
+              <p className="small muted" role="status">{p0Copy.assistant.playbackTapHint}</p>
+            )}
+            {state.spokenHindi && (!activeHandoff || speechBlocked) && (
               <PrimaryButton
                 variant="secondary"
                 onClick={() => (speaking ? stopSpeech() : void speakText(++guardRef.current.reqId, currentRoute, sessionGeneration, state.spokenHindi))}

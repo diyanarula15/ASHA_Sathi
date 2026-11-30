@@ -549,9 +549,12 @@ textarea::placeholder { color: var(--color-muted); }
 .button.profile-signout { width: auto; min-height: 56px; padding: 8px 16px; border-radius: 999px; font-size: var(--fs-sm); }
 
 /* ---------- Wireframe launch & post-login portal overlay ---------- */
+.wire-logo { display: block; aspect-ratio: 1 / 1; flex-shrink: 0; }
 .wire-splash {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 600;
   display: flex;
   flex-direction: column;
