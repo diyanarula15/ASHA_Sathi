@@ -16,10 +16,8 @@ import { fixedClock } from '../../src/fixtures/clock';
 import { NORMAL_TRANSCRIPT, PRIMARY_TRANSCRIPT } from '../../src/fixtures/transcripts';
 
 /*
- * Adversarial QA for the phase-2 corrections. Round 1 tests were named "DEFECT:" and encoded the
- * correct behaviour; once a defect was fixed the test was renamed "FIXED (Dn):" with its assertion
- * unchanged. Any still-open defect keeps the "DEFECT:" prefix and fails. "KNOWN LIMITATION" uses
- * it.fails. Severity and owner are in qa/phase-02-corrections/agent-d-review.md.
+ * Adversarial tests for the clinical parser and confirmation engine. Resolved defects keep their
+ * regression assertions under "FIXED (Dn):", while documented edge-case limitations use it.fails.
  */
 
 const beneficiaries = createBeneficiaries(fixedClock);

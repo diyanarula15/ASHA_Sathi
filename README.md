@@ -12,7 +12,7 @@ ASHA Sathi combines a deterministic clinical extraction and confirmation engine,
 
 Prerequisites: Docker with the Compose plugin and Buildx (included in Docker Desktop), available host port **3000**, and internet access during the initial `docker compose up --build` to pull base images, npm packages, Python dependencies, and the pinned public Hindi Whisper weights.
 
-No host Node.js, Python, `node_modules`, API keys, HuggingFace tokens, `.env` files, manual model downloads, or local `qa/` artifacts are required.
+No host Node.js, Python, `node_modules`, API keys, HuggingFace tokens, `.env` files, or manual model downloads are required.
 
 From the repository root:
 
@@ -23,7 +23,7 @@ docker compose up --build
 Open **http://localhost:3000**.
 
 - **First screen:** Enter any fictional name and a 4–10 digit demo ASHA ID (for example `1234`). This creates a local demo profile only, not an authenticated account.
-- **Zero-config Hindi-specialized Whisper model:** [server/speech/Dockerfile](server/speech/Dockerfile) automatically downloads and verifies the pinned public Apache-2.0 CTranslate2 int8 conversion of IIT Madras's `vasista22/whisper-hindi-small` (`ukta-app/whisper-hindi-ct2`, pinned at commit `da34ed3b394c7466bd4277c1b3088b7f8a63aa2e`, ~248 MB) into `/opt/whisper-hindi-ct2` during the Docker build — **with no API keys and no bind mount to ignored `qa/` paths**. The container boots ready in seconds even if disconnected from the internet after build.
+- **Zero-config Hindi-specialized Whisper model:** [server/speech/Dockerfile](server/speech/Dockerfile) automatically downloads and verifies the pinned public Apache-2.0 CTranslate2 int8 conversion of IIT Madras's `vasista22/whisper-hindi-small` (`ukta-app/whisper-hindi-ct2`, pinned at commit `da34ed3b394c7466bd4277c1b3088b7f8a63aa2e`, ~248 MB) into `/opt/whisper-hindi-ct2` during the Docker build — **with no API keys required**. The container boots ready in seconds even if disconnected from the internet after build.
 - **Two-service Compose stack ([docker-compose.yml](docker-compose.yml)):**
   - `web`: Multi-stage Node 24.11.1 build (`npm ci && npm run build`) served by Nginx on host port `3000` ([docker/nginx.conf](docker/nginx.conf)). Exposes `/healthz` and proxies same-origin `/api/speech/*` to `speech:8000`.
   - `speech`: FastAPI + `faster-whisper` (`ctranslate2` int8 CPU) RAM-only transcription service exposing `/api/speech/status` and `/api/speech/transcribe`. Verify readiness with:
@@ -126,4 +126,3 @@ npm run test:e2e -- tests/e2e/phase6.spec.ts             # Playwright ANM/claims
 - **Manual device testing:** Live Hindi/Hinglish microphone capture, audio quality in noisy rooms, and audible Hindi TTS on physical Android devices require manual hardware verification on an HTTPS origin.
 - **Simulated supervisor & sync:** Demo sync runs locally in the browser; ANM mode is a demonstration role switcher without real authentication, backend database, or government portal/payment submission.
 - **Offline launch:** Saved records and offline simulation persist across reloads once loaded, but initial app-shell loading requires a running web server (no service worker offline app-shell caching).
-- Generated audit reports, synthetic audio corpora, and screenshots live locally under `qa/`, which is intentionally excluded by `.gitignore`.

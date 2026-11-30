@@ -224,7 +224,7 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
             cache_dir = os.path.join(tmpdir, "cache")
             os.makedirs(cache_dir)
             fake_module_file = os.path.join(tmpdir, "repo", "server", "speech", "model_config.py")
-            repo_hindi_dir = os.path.join(tmpdir, "repo", "qa", "stt-engine", "hindi-small-ct2")
+            repo_hindi_dir = os.path.join(tmpdir, "repo", "server", "speech", "models", "hindi-small-ct2")
             baked_dir = os.path.join(tmpdir, "baked-hindi-ct2")
 
             with (
@@ -284,12 +284,12 @@ class ModelConfigAndRecoveryTests(unittest.TestCase):
                 )
 
     def test_resolve_model_source_uses_repo_hindi_small_when_cache_empty(self):
-        repo_hindi_dir = Path(model_config.__file__).resolve().parents[2] / "qa" / "stt-engine" / "hindi-small-ct2"
+        repo_hindi_dir = Path(model_config.__file__).resolve().parents[2] / "server" / "speech" / "models" / "hindi-small-ct2"
         with tempfile.TemporaryDirectory() as tmpdir:
             env = {k: v for k, v in os.environ.items() if k != "SPEECH_MODEL_DIR"}
             with patch.dict(os.environ, env, clear=True):
                 fake_module_file = os.path.join(tmpdir, "repo", "server", "speech", "model_config.py")
-                synth_hindi_dir = Path(tmpdir) / "repo" / "qa" / "stt-engine" / "hindi-small-ct2"
+                synth_hindi_dir = Path(tmpdir) / "repo" / "server" / "speech" / "models" / "hindi-small-ct2"
                 synth_hindi_dir.mkdir(parents=True)
                 (synth_hindi_dir / "model.bin").write_bytes(b"ct2")
                 with patch.object(model_config, "__file__", fake_module_file):

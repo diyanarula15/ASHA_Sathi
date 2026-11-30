@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
 
-test('Independent QA: switch dialog traps focus, Escape/cancel preserve draft and restore trigger focus', async ({ page }) => {
+test('Independent QA: switch dialog traps focus, Escape/cancel preserve draft and restore trigger focus', async ({ page }, testInfo) => {
   await page.locator('button[data-beneficiary-id="P01"]').click();
   await page.getByRole('button', { name: 'लिखकर भरें', exact: true }).click();
   await page.getByRole('textbox').fill('P01 only: Sunita Mahesh cannot change identity.');
@@ -34,7 +34,7 @@ test('Independent QA: switch dialog traps focus, Escape/cancel preserve draft an
   await trigger.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
-  await page.screenshot({ path: 'qa/screenshots/qa-modal-390.png' });
+  await page.screenshot({ path: testInfo.outputPath('qa-modal-390.png') });
   expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
   for (let press = 0; press < 6; press += 1) {
     await page.keyboard.press('Tab');
@@ -54,7 +54,7 @@ test('Independent QA: switch dialog traps focus, Escape/cancel preserve draft an
 });
 
 for (const width of [320, 360, 390, 430]) {
-  test(`Independent QA: consent/capture/settings/ANM fit ${width}px with usable controls`, async ({ page }) => {
+  test(`Independent QA: consent/capture/settings/ANM fit ${width}px with usable controls`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     await page.locator('button[data-beneficiary-id="P05"]').click();
     await assertAccessibleLayout(page);
@@ -64,7 +64,7 @@ for (const width of [320, 360, 390, 430]) {
     await page.getByRole('textbox').fill('कृत्रिम नमूना '.repeat(40));
     await page.getByRole('textbox').scrollIntoViewIfNeeded();
     await assertAccessibleLayout(page);
-    await page.screenshot({ path: `qa/screenshots/qa-capture-${width}.png` });
+    await page.screenshot({ path: testInfo.outputPath(`qa-capture-${width}.png`) });
     await expect(page.getByTestId('working-draft').locator(':scope > .patient-header')).toBeInViewport({ ratio: 1 });
     await page.getByRole('button', { name: /वापस/ }).click();
     await page.locator('button[data-beneficiary-id="P01"]').click();

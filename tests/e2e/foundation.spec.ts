@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [320, 360, 390, 430]) {
-  test(`FND-04/06/07/15: due list fits ${width}px and exposes all eight identities`, async ({ page }) => {
+  test(`FND-04/06/07/15: due list fits ${width}px and exposes all eight identities`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     const cards = page.locator('button[data-beneficiary-id]');
     await expect(cards).toHaveCount(8);
@@ -33,11 +33,11 @@ for (const width of [320, 360, 390, 430]) {
       expect(control.width, `${control.text} touch width`).toBeGreaterThanOrEqual(56);
       expect(control.height, `${control.text} touch height`).toBeGreaterThanOrEqual(56);
     }
-    await page.screenshot({ path: `qa/screenshots/today-${width}.png`, fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath(`today-${width}.png`), fullPage: true });
   });
 }
 
-test('FND-08/11/18/21: patient selection and consent never request the microphone', async ({ page }) => {
+test('FND-08/11/18/21: patient selection and consent never request the microphone', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const attempts = { recognition: 0, microphone: 0 };
     Object.assign(window, { __foundationMicAttempts: attempts });
@@ -56,7 +56,7 @@ test('FND-08/11/18/21: patient selection and consent never request the microphon
   await expect(page.getByText('रिकॉर्डिंग आपकी अनुमति से होगी।')).toBeVisible();
   await expect(page.getByText('ऑनलाइन पहचान के लिए आवाज़ सेवा को भेजी जा सकती है।')).toBeVisible();
   await expect(page.getByText('ऐप आवाज़ सेव नहीं करता।', { exact: true })).toBeVisible();
-  await page.screenshot({ path: 'qa/screenshots/consent.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('consent.png'), fullPage: true });
   await page.getByRole('button', { name: 'अनुमति दें', exact: true }).click();
   const draft = page.getByTestId('working-draft');
   await expect(draft).toHaveAttribute('data-beneficiary-id', 'P01');
@@ -65,10 +65,10 @@ test('FND-08/11/18/21: patient selection and consent never request the microphon
   // Phase 4: the mic may now be offered, but consent alone must never start recognition or the microphone.
   await expect(page.getByRole('button', { name: /बोलना शुरू करें/ })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, '__foundationMicAttempts'))).toEqual({ recognition: 0, microphone: 0 });
-  await page.screenshot({ path: 'qa/screenshots/capture-foundation.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('capture-foundation.png'), fullPage: true });
 });
 
-test('FND-09/10: resume preserves the first Sunita; discard starts the second with a fresh draft', async ({ page }) => {
+test('FND-09/10: resume preserves the first Sunita; discard starts the second with a fresh draft', async ({ page }, testInfo) => {
   await page.locator('button[data-beneficiary-id="P01"]').click();
   await page.getByRole('button', { name: 'लिखकर भरें', exact: true }).click();
   const firstId = await page.getByTestId('working-draft').getAttribute('data-visit-id');
@@ -76,7 +76,7 @@ test('FND-09/10: resume preserves the first Sunita; discard starts the second wi
   await page.getByRole('button', { name: /वापस/ }).click();
   await page.locator('button[data-beneficiary-id="P05"]').click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.screenshot({ path: 'qa/screenshots/draft-switch.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('draft-switch.png'), fullPage: true });
   await page.getByRole('button', { name: 'पुराना ड्राफ्ट जारी रखें', exact: true }).click();
   await expect(page.getByTestId('working-draft')).toHaveAttribute('data-beneficiary-id', 'P01');
   await expect(page.getByTestId('working-draft')).toHaveAttribute('data-visit-id', firstId!);
@@ -92,7 +92,7 @@ test('FND-09/10: resume preserves the first Sunita; discard starts the second wi
   await expect(page.getByRole('textbox')).toHaveValue('');
 });
 
-test('FND-16/19/21: navigation, real network, simulation, and ANM role remain distinct', async ({ page, context }) => {
+test('FND-16/19/21: navigation, real network, simulation, and ANM role remain distinct', async ({ page, context }, testInfo) => {
   await page.getByRole('button', { name: /मुलाक़ातें/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('मुलाक़ातें');
   await page.getByRole('button', { name: /दावा/ }).click();
@@ -108,7 +108,7 @@ test('FND-16/19/21: navigation, real network, simulation, and ANM role remain di
   await expect(offline).toHaveAttribute('aria-checked', 'true');
   await context.setOffline(false);
   await expect(page.getByTestId('actual-network')).toContainText('ऑनलाइन');
-  await page.screenshot({ path: 'qa/screenshots/settings.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('settings.png'), fullPage: true });
   await page.getByRole('button', { name: /ANM डेमो/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('ANM');
   await page.getByRole('button', { name: 'ASHA मोड पर लौटें', exact: true }).click();

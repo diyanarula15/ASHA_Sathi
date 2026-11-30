@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy model_config first so Docker caches the baked Hindi Whisper layer across app.py edits.
 COPY server/speech/model_config.py ./model_config.py
 # Pre-download and verify the exact pinned Hindi-specialized CT2 model (Apache-2.0, no API keys)
-# so fresh-clone Docker builds start ready offline without mounting ignored local qa/ files.
+# so fresh-clone Docker builds start ready offline without requiring external volume mounts.
 RUN python -c "\
 from huggingface_hub import snapshot_download; \
 from faster_whisper import WhisperModel; \

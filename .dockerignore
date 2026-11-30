@@ -9,6 +9,7 @@ CLAUDE.md
 qa
 scripts/nlu
 design
+assets
 docs
 0[1-5]_*.md
 report.md
@@ -28,6 +29,10 @@ test-results
 **/__pycache__
 **/*.pyc
 .venv
+venv
+.vercel
+demo
+server/speech/models
 *.log
 *.tsbuildinfo
 .DS_Store

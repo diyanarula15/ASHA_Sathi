@@ -34,8 +34,14 @@ test-report*.json
 03_TESTING_GUIDE.md
 04_IMPLEMENTATION_PLAN.md
 05_DESIGN_PLAN.md
-docs/
+docs/*
+!docs/ARCHITECTURE.md
+!docs/NLU_AND_PARSER.md
+!docs/TESTING.md
 design/
+demo/
+COGNITIVE_LOAD_*.md
+FRONTEND_COGNITIVE_LOAD_*.md
 report.md
 REPORT.md
 *-report.md
@@ -56,5 +62,3 @@ server/speech/models/
 *.swp
 *.swo
 .vercel/
-.vercel
-.env*

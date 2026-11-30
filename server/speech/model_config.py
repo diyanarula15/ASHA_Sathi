@@ -86,7 +86,7 @@ def _repo_hindi_small_dir() -> Path | None:
     parents = Path(__file__).resolve().parents
     if len(parents) <= 2:
         return None
-    return parents[2] / "qa" / "stt-engine" / "hindi-small-ct2"
+    return parents[2] / "server" / "speech" / "models" / "hindi-small-ct2"
 
 
 def resolve_model_source(cache_dir: str) -> tuple[str, str | None, str]:

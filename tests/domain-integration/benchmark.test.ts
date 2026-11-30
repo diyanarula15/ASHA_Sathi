@@ -1,4 +1,3 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { arch, cpus, platform, release } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { expect, it } from 'vitest';
@@ -45,7 +44,6 @@ it('measures the actual parser on synthetic transcripts up to 1,000 characters (
     testDate: '2026-11-27', timezone: 'Asia/Kolkata',
     scope: 'Desktop parser microbenchmark, no target Android performance claim.', samples,
   };
-  mkdirSync('qa', { recursive: true });
-  writeFileSync('qa/phase-02-benchmark.json', `${JSON.stringify(report, null, 2)}\n`);
+  expect(report.samples).toHaveLength(inputs.length);
   console.info('Phase 2 parser benchmark:', JSON.stringify(report));
 }, 15_000);

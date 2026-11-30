@@ -6,14 +6,14 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const venvPython = path.join(repoRoot, 'qa', 'stt-engine', 'venv', 'bin', 'python');
+const venvPython = path.join(repoRoot, '.venv', 'bin', 'python');
 const python = existsSync(venvPython) ? venvPython : 'python3';
 
 const env = { ...process.env };
 const port = env.SPEECH_PORT || '8765';
 env.SPEECH_PORT = port;
 
-const localModelDir = path.join(repoRoot, 'qa', 'stt-engine', 'hindi-small-ct2');
+const localModelDir = path.join(repoRoot, 'server', 'speech', 'models', 'hindi-small-ct2');
 if (!env.SPEECH_MODEL_DIR && existsSync(path.join(localModelDir, 'model.bin'))) {
   env.SPEECH_MODEL_DIR = localModelDir;
 }
